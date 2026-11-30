@@ -2197,7 +2197,9 @@ namespace chat
                     why = errTail.substr(from, e - from + 1);
                 }
                 char buf[64];
-                snprintf(buf, sizeof(buf), "%s exited (code %lu)", BackendName(g_s.backend), code);
+                // Signed, so a kill (0xFFFFFFFF) reads as -1 and not as a
+                // five-digit puzzle.
+                snprintf(buf, sizeof(buf), "%s exited (code %d)", BackendName(g_s.backend), (int)code);
                 Notice(why.empty() ? std::string(buf) : std::string(buf) + ": " + why, code != 0);
             }
             g_s.revision++;

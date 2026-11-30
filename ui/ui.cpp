@@ -1716,6 +1716,29 @@ namespace
                 ImGui::Dummy(ImVec2(w, h + 10.0f));
             }
         }
+        else if (!st.running && !st.busy && !st.msgs.empty())
+        {
+            // The agent is gone: crashed, or the CLI quit on its own. The
+            // notice above says why; this is the one control that helps.
+            ImGui::SetCursorScreenPos(ImVec2(o.x, ImGui::GetCursorScreenPos().y));
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            ImGui::PushID("restartchip");
+            const float bw = 92.0f, bh = 26.0f;
+            ImVec2 bmn(floorf(p.x + (w - bw) * 0.5f), p.y + 4.0f), bmx(bmn.x + bw, bmn.y + bh);
+            ImGui::SetCursorScreenPos(bmn);
+            ImGui::InvisibleButton("##restart", ImVec2(bw, bh));
+            bool hot = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) StartChat();
+            ImGui::PopID();
+            dl->AddRectFilled(bmn, bmx, Fade(hot ? t.ElementHover : t.Element, viewA), 13.0f);
+            dl->AddRect(bmn, bmx, Fade(LerpCol(t.Border, t.TextInactive, hot ? 0.5f : 0.0f), viewA), 13.0f);
+            const char* lbl = "restart";
+            Text(dl, g_body, 12.0f,
+                 ImVec2(floorf(bmn.x + (bw - TextW(g_body, 12.0f, lbl)) * 0.5f), bmn.y + 5.0f),
+                 Fade(hot ? t.Text : t.TextInactive, viewA), lbl);
+            ImGui::SetCursorScreenPos(ImVec2(o.x, bmx.y + 10.0f));
+            ImGui::Dummy(ImVec2(w, 1.0f));
+        }
         else if (st.running && !st.ready)
         {
             ImGui::SetCursorScreenPos(ImVec2(o.x, ImGui::GetCursorScreenPos().y));
@@ -2440,7 +2463,7 @@ namespace
         {
             char hint[128];
             snprintf(hint, sizeof(hint), "Ask %s anything.   @ a file from the sidebar, / for commands", AgentName());
-            std::string shown = Ellipsize(g_body, 14.5f, canType ? hint : "session ended - Back to start a new one", bmx.x - bmn.x - 28.0f);
+            std::string shown = Ellipsize(g_body, 14.5f, canType ? hint : "session ended - restart to keep going", bmx.x - bmn.x - 28.0f);
             Text(dl, g_body, 14.5f, ImVec2(bmn.x + 15.0f, bmn.y + 13.0f + chipRowH), Fade(t.TextInactive, a * 0.8f), shown.c_str());
         }
 
