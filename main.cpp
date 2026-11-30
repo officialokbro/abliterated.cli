@@ -246,11 +246,8 @@ static ImFont* AddFont(const wchar_t* file, bool asset, float size, const char* 
 // ===================================================================== settings
 static void SettingsPath(wchar_t* out, size_t n, bool createDir)
 {
-    wchar_t appdata[MAX_PATH] = {};
-    ::GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
-    swprintf_s(out, n, L"%s\\abliterated.cli", appdata);
-    if (createDir) ::CreateDirectoryW(out, nullptr);
-    wcscat_s(out, n, L"\\settings.txt");
+    std::wstring dir = chat::AppRoot(false, createDir);
+    swprintf_s(out, n, L"%s\\settings.txt", dir.c_str());
 }
 
 static void LoadSettings()

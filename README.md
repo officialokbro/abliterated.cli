@@ -62,6 +62,7 @@ the transcript is the agent's transcript, not a transcript of its stdout: thinki
 - **drafts** — what you typed stays with the chat it was typed in: switching chats parks the draft and the next visit (or the resume pill) puts it back. the chats tab marks a waiting draft with a dot next to the title.
 - **links** — a url the agent prints is underlined and opens in the browser on click (`https://`, `www.`; trailing punctuation is not part of it), and `[label](url)` shows just the label and opens the target.
 - **export** — the palette's `export this chat` asks where to put a `.md` file and writes what the screen showed: prompts, replies, each tool call with its diff or output, and the notices in between. no thinking, nothing trimmed.
+- **motion** — `reduce motion` in the palette snaps every animation in the app to its end state, the widget layer's transitions included, and stays off until it is turned back on.
 - **context** — the header carries what the last request put in the context window (`ctx 23%`, from claude's per-message usage or the agent's own report), red past 85%; hover it for the token counts. next to it, the session's running cost.
 
 ### keys
@@ -115,7 +116,7 @@ npm i -g @anthropic-ai/claude-code
 npm i -g opencode-ai
 ```
 
-make sure `claude` / `opencode` are on `PATH`. settings persist to `%APPDATA%\abliterated.cli\settings.txt`.
+make sure `claude` / `opencode` are on `PATH`. settings persist to `%APPDATA%\abliterated.cli\settings.txt`; set `ABL_DATA_DIR` to put the settings, the extracted prompt and the agent's config in one folder instead, and a portable copy writes nothing outside the folder it sits in.
 
 ## layout
 

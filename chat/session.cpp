@@ -278,17 +278,34 @@ namespace chat
             b.summary = FirstLine(b.summary);
         }
 
+        // Where the app keeps its own files. ABL_DATA_DIR wins, so a portable
+        // copy writes next to itself and leaves the profile alone; otherwise
+        // roaming holds the settings and local holds what the agent needs.
+        std::wstring RootDir(bool local, bool create)
+        {
+            wchar_t env[MAX_PATH] = {};
+            if (::GetEnvironmentVariableW(L"ABL_DATA_DIR", env, MAX_PATH) && env[0])
+            {
+                std::wstring dir = env;
+                if (create) ::CreateDirectoryW(dir.c_str(), nullptr);
+                return dir;
+            }
+            PWSTR appData = nullptr;
+            const KNOWNFOLDERID& id = local ? FOLDERID_LocalAppData : FOLDERID_RoamingAppData;
+            if (FAILED(::SHGetKnownFolderPath(id, 0, nullptr, &appData)) || !appData)
+                return std::wstring();
+            std::wstring dir = appData;
+            ::CoTaskMemFree(appData);
+            dir += L"\\abliterated.cli";
+            if (create) ::CreateDirectoryW(dir.c_str(), nullptr);
+            return dir;
+        }
+
         // %LOCALAPPDATA%\abliterated.cli — the app's own folder.
         bool AppFolder(std::wstring& dir)
         {
-            PWSTR appData = nullptr;
-            if (FAILED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &appData)) || !appData)
-                return false;
-            dir = appData;
-            ::CoTaskMemFree(appData);
-            dir += L"\\abliterated.cli";
-            ::CreateDirectoryW(dir.c_str(), nullptr);
-            return true;
+            dir = RootDir(true, true);
+            return !dir.empty();
         }
 
         // The catalogue the CLI actually serves, as its initialize reply reports
@@ -636,10 +653,8 @@ namespace chat
 
         std::wstring TitlesPath()
         {
-            wchar_t appdata[MAX_PATH] = {};
-            if (!::GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH)) return std::wstring();
-            std::wstring dir = std::wstring(appdata) + L"\\abliterated.cli";
-            ::CreateDirectoryW(dir.c_str(), nullptr);
+            std::wstring dir = RootDir(false, true);
+            if (dir.empty()) return std::wstring();
             return dir + L"\\titles.txt";
         }
 
@@ -1461,13 +1476,8 @@ namespace chat
         // %LOCALAPPDATA%\abliterated.cli\jb — where the editable copy lives.
         bool JbFolder(std::wstring& dir, bool create)
         {
-            PWSTR appData = nullptr;
-            if (FAILED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &appData)) || !appData)
-                return false;
-            dir = appData;
-            ::CoTaskMemFree(appData);
-            dir += L"\\abliterated.cli";
-            if (create) ::CreateDirectoryW(dir.c_str(), nullptr);
+            dir = RootDir(true, create);
+            if (dir.empty()) return false;
             dir += L"\\jb";
             if (create) ::CreateDirectoryW(dir.c_str(), nullptr);
             return true;
@@ -2092,6 +2102,8 @@ namespace chat
     }
 
     void Note(const std::string& text, bool err) { Notice(text, err); }
+
+std::wstring AppRoot(bool local, bool create) { return RootDir(local, create); }
 
     void Send(const std::string& text) { Send(text, {}); }
 

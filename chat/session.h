@@ -140,6 +140,13 @@ namespace chat
     const char* BackendName(Backend b);    // "Claude", "OpenCode", "oh-my-pi"
     const wchar_t* BackendExe(Backend b);  // claude, opencode, omp
 
+    // The folder the app writes to: %APPDATA%\abliterated.cli for settings and
+    // titles (local = false) and %LOCALAPPDATA%\abliterated.cli for the
+    // extracted prompt, mcp.json and the model seed (local = true). ABL_DATA_DIR
+    // points both at one folder instead, so a copy on a stick keeps everything
+    // in it. Empty when the folder cannot be resolved.
+    std::wstring AppRoot(bool local, bool create);
+
     // Claude models offered (4.7 and below) and Claude's permission modes.
     const std::vector<Choice>& ClaudeModels();
     const std::vector<Choice>& ClaudeModes();
