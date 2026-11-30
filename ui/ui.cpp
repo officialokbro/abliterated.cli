@@ -176,6 +176,11 @@ namespace
         std::vector<FileNode> kids;
     };
     int      g_sideTab = 0;
+    // The file tree's filter. When it holds anything the tree is replaced by a
+    // flat list of paths that match, searched from the disk once per edit.
+    char     g_fileQuery[64] = "";
+    std::string g_fileQueryRun;                                   // query g_fileHits was built for
+    std::vector<std::pair<std::string, std::wstring>> g_fileHits;  // relative, absolute
     FileNode g_root;
     std::string g_rootFor;
     int  g_doneTools = -1;              // finished tool calls, to refresh after edits
@@ -2298,6 +2303,102 @@ namespace
         }
     }
 
+    bool HasNoCase(const std::string& hay, const std::string& needle)
+    {
+        if (needle.empty()) return true;
+        if (hay.size() < needle.size()) return false;
+        for (size_t i = 0; i + needle.size() <= hay.size(); i++)
+        {
+            bool ok = true;
+            for (size_t j = 0; j < needle.size() && ok; j++)
+                ok = tolower((unsigned char)hay[i + j]) == tolower((unsigned char)needle[j]);
+            if (ok) return true;
+        }
+        return false;
+    }
+
+    // Breadth-first so the shallowest matches win, which is what a picker
+    // wants. Dot folders and the usual build trees are skipped: in a home
+    // folder they outnumber everything worth mentioning. The walk stops at
+    // 60 hits or 20k files, and only runs when the query changes.
+    void SearchFor(const std::wstring& root, const std::string& q)
+    {
+        std::vector<std::wstring> queue;
+        queue.push_back(root);
+        int visited = 0;
+        for (size_t qi = 0; qi < queue.size() && g_fileHits.size() < 60; qi++)
+        {
+            const std::wstring dir = queue[qi];
+            WIN32_FIND_DATAW fd;
+            HANDLE h = ::FindFirstFileW((dir + L"\\*").c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            do
+            {
+                std::wstring nm = fd.cFileName;
+                if (nm == L"." || nm == L".." || nm[0] == L'.') continue;
+                if (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) continue;
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                {
+                    if (nm == L"node_modules" || nm == L"__pycache__" || nm == L"bin" || nm == L"obj" ||
+                        nm == L"target" || nm == L"dist")
+                        continue;
+                    queue.push_back(dir + L"\\" + nm);
+                    continue;
+                }
+                if (++visited > 20000) { ::FindClose(h); return; }
+                std::wstring full = dir + L"\\" + nm;
+                std::wstring relW = full.size() > root.size() ? full.substr(root.size()) : nm;
+                while (!relW.empty() && (relW[0] == L'\\' || relW[0] == L'/')) relW.erase(0, 1);
+                std::string rel = Narrow(relW);
+                for (auto& ch : rel) if (ch == '\\') ch = '/';
+                if (HasNoCase(rel, q)) g_fileHits.push_back({ rel, full });
+                if (g_fileHits.size() >= 60) break;
+            } while (::FindNextFileW(h, &fd));
+            ::FindClose(h);
+        }
+    }
+
+    // Inserts "@relative" into the composer, with a space if the draft needs one.
+    void Mention(const std::string& rel)
+    {
+        bool gap = g_input.empty() || g_input.back() == ' ' || g_input.back() == '\n';
+        ComposerSet(std::string(gap ? "" : " ") + "@" + rel + " ", true);
+    }
+
+    // One row per match: the name, and the folder it sits in, dimmed.
+    void MatchRows(ImDrawList* dl, ImVec2 mn, float w, float a)
+    {
+        const Theme& t = theme();
+        const float rh = 24.0f;
+        for (size_t i = 0; i < g_fileHits.size(); i++)
+        {
+            const std::string& rel = g_fileHits[i].first;
+            ImGui::PushID((int)i);
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton("##mrow", ImVec2(w, rh));
+            bool hov = ImGui::IsItemHovered();
+            bool clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+            float hot = Anim(ImGui::GetID("##hot"), hov ? 1.0f : 0.0f, 20.0f);
+            if (hot > 0.01f) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rh), Fade(t.ElementHover, a * hot));
+            float cy = p.y + rh * 0.5f;
+            FileIcon(dl, ImVec2(mn.x + 28.0f, cy), Fade(LerpCol(t.TextInactive, t.Text, hot), a));
+            size_t cut = rel.find_last_of('/');
+            std::string base = cut == std::string::npos ? rel : rel.substr(cut + 1);
+            std::string dirp = cut == std::string::npos ? std::string() : rel.substr(0, cut);
+            float room = w - 44.0f;
+            float dw = dirp.empty() ? 0.0f : TextW(g_mono, 10.5f, dirp.c_str()) + 8.0f;
+            if (dw > room * 0.55f) dw = room * 0.55f;
+            std::string shown = Ellipsize(g_body, 13.0f, base, room - dw);
+            Text(dl, g_body, 13.0f, ImVec2(p.x + 42.0f, cy - 8.0f),
+                 Fade(LerpCol(t.TextInactive, t.Text, 0.55f + 0.45f * hot), a), shown.c_str());
+            if (!dirp.empty())
+                Text(dl, g_mono, 10.5f, ImVec2(p.x + w - dw, cy - 6.0f), Fade(t.TextInactive, a * 0.75f),
+                     Ellipsize(g_mono, 10.5f, dirp, dw - 8.0f).c_str());
+            if (clicked) Mention(rel);
+            ImGui::PopID();
+        }
+    }
+
     void FilesTab(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float a)
     {
         const Theme& t = theme();
@@ -2335,12 +2436,69 @@ namespace
         std::string shown = Ellipsize(g_semi, 13.5f, name, rmn.x - mn.x - 22.0f);
         Text(dl, g_semi, 13.5f, ImVec2(mn.x + 14.0f, mn.y + 9.0f), Fade(t.Text, a), shown.c_str());
 
-        BeginScroll("##files", ImVec2(mn.x, mn.y + 34.0f), mx);
+        // Filter: a line under the header. It narrows the tree to the paths
+        // that match, searched from disk, so folders that were never opened
+        // still turn up.
+        ImVec2 fmn(mn.x + 8.0f, mn.y + 31.0f), fmx(mx.x - 8.0f, mn.y + 57.0f);
+        dl->AddRectFilled(fmn, fmx, Fade(t.Element, a), 6.0f);
+        dl->AddRect(fmn, fmx, Fade(t.Border, a), 6.0f);
+        ImGui::SetCursorScreenPos(ImVec2(fmn.x + 9.0f, fmn.y + 5.0f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Fade(t.Text, a)));
+        ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImGui::ColorConvertU32ToFloat4(Fade(t.TextInactive, a * 0.85f)));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        ImGui::PushFont(g_body, 12.5f);
+        ImGui::SetNextItemWidth(fmx.x - fmn.x - (g_fileQuery[0] ? 36.0f : 18.0f));
+        bool picked = ImGui::InputTextWithHint("##filefilter", "filter files", g_fileQuery, sizeof(g_fileQuery),
+                                               ImGuiInputTextFlags_EnterReturnsTrue);
+        bool fac = ImGui::IsItemActive();
+        ImGui::PopFont();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(3);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape) &&
+            (fac || (g_fileQuery[0] && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))))
+        {
+            g_fileQuery[0] = 0;
+            g_escTaken = true;
+        }
+        // A clear button, so the filter can be dropped without hunting for
+        // the field again after clicking through to a file.
+        if (g_fileQuery[0])
+        {
+            ImGui::SetCursorScreenPos(ImVec2(fmx.x - 26.0f, fmn.y + 4.0f));
+            ImGui::InvisibleButton("##fclear", ImVec2(20.0f, fmx.y - fmn.y - 8.0f));
+            float k = ImGui::IsItemHovered() ? 1.0f : 0.0f;
+            ImVec2 c(fmx.x - 16.0f, (fmn.y + fmx.y) * 0.5f);
+            ImU32 xc = Fade(LerpCol(t.TextInactive, t.Text, k), a);
+            dl->AddLine(ImVec2(c.x - 3.0f, c.y - 3.0f), ImVec2(c.x + 3.0f, c.y + 3.0f), xc, 1.2f);
+            dl->AddLine(ImVec2(c.x + 3.0f, c.y - 3.0f), ImVec2(c.x - 3.0f, c.y + 3.0f), xc, 1.2f);
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) g_fileQuery[0] = 0;
+        }
+
+        if (g_fileQueryRun != g_fileQuery)
+        {
+            g_fileQueryRun = g_fileQuery;
+            g_fileHits.clear();
+            if (g_fileQuery[0]) SearchFor(root, g_fileQuery);
+        }
+        if (picked && !g_fileHits.empty()) { Mention(g_fileHits[0].first); g_fileQuery[0] = 0; }
+
+        BeginScroll("##files", ImVec2(mn.x, fmx.y + 8.0f), mx);
         float w = ImGui::GetContentRegionAvail().x;
         ImDrawList* cdl = ImGui::GetWindowDrawList();
-        if (g_root.kids.empty())
-            Text(cdl, g_mono, 11.5f, ImVec2(mn.x + 14.0f, ImGui::GetCursorScreenPos().y + 6.0f), Fade(t.TextInactive, a), "empty folder");
-        FileRows(cdl, g_root, 0, w, a, root);
+        if (g_fileQuery[0])
+        {
+            if (g_fileHits.empty())
+                Text(cdl, g_mono, 11.5f, ImVec2(mn.x + 14.0f, ImGui::GetCursorScreenPos().y + 6.0f), Fade(t.TextInactive, a), "no match");
+            MatchRows(cdl, mn, w, a);
+        }
+        else
+        {
+            if (g_root.kids.empty())
+                Text(cdl, g_mono, 11.5f, ImVec2(mn.x + 14.0f, ImGui::GetCursorScreenPos().y + 6.0f), Fade(t.TextInactive, a), "empty folder");
+            FileRows(cdl, g_root, 0, w, a, root);
+        }
         ImGui::Dummy(ImVec2(w, 8.0f));
         EndScroll();
     }
