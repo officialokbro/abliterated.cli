@@ -53,8 +53,10 @@ namespace ui
         char claudeModelId[80] = "";
         // Claude's permission policy: 0 ask, 1 auto-accept edits, 2 skip
         // everything. A launch flag, not a live switch — the CLI can't leave
-        // bypass once it started in it.
-        int  claudePerm = 2;
+        // bypass once it started in it. A first run asks: the card is where
+        // the work is shown, and nothing should touch the folder unasked
+        // because a default said so.
+        int  claudePerm = 0;
         int  chatW = 0, chatH = 0;    // the chat's size, once the user has resized it
         // Where the window was, in screen pixels, so it opens where it was
         // left. winPos says whether there is a position to trust yet.

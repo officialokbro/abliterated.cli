@@ -129,6 +129,8 @@ powershell -ExecutionPolicy Bypass -File tools/package.ps1
 
 `abliterated.exe`. pick a folder, pick a tool, pick a model, hit the star. the window opens where you left it, and the chat keeps its size.
 
+a first run asks before the agent touches anything (`ask permission`); `skip all` is in the same dropdown, and a session that started in it can't leave it — the cli has no way back.
+
 the agent binaries aren't bundled — install them yourself:
 
 ```
