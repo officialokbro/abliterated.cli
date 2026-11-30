@@ -181,6 +181,16 @@ namespace
     char     g_fileQuery[64] = "";
     std::string g_fileQueryRun;                                   // query g_fileHits was built for
     std::vector<std::pair<std::string, std::wstring>> g_fileHits;  // relative, absolute
+    // The same search, for the composer's @-mention list, kept apart so the
+    // sidebar filter and the popup cannot clobber each other.
+    std::vector<std::pair<std::string, std::wstring>> g_mentHits;
+    std::string g_mentQ;
+    std::string g_mentRoot;
+    int  g_mentSel = 0, g_mentTop = 0;
+    bool g_mentDismissed = false;
+    bool HasNoCase(const std::string& hay, const std::string& needle);
+    void SearchFor(const std::wstring& root, const std::string& q,
+                   std::vector<std::pair<std::string, std::wstring>>& out);
     FileNode g_root;
     std::string g_rootFor;
     int  g_doneTools = -1;              // finished tool calls, to refresh after edits
@@ -1880,6 +1890,92 @@ namespace
         return pre;
     }
 
+
+    // The @-mention list: same shape as the command list, one row per path.
+    // Returns the clicked row, or -1.
+    int MentionPopup(const std::vector<std::pair<std::string, std::wstring>>& hits,
+                     ImVec2 anchor, float w, float a)
+    {
+        const Theme& t = theme();
+        const int maxRows = 8;
+        const float rh = 28.0f, footH = 24.0f;
+        int rows = VMin((int)hits.size(), maxRows);
+        if (g_mentSel < g_mentTop) g_mentTop = g_mentSel;
+        if (g_mentSel >= g_mentTop + rows) g_mentTop = g_mentSel - rows + 1;
+        g_mentTop = VMax(0, VMin(g_mentTop, (int)hits.size() - rows));
+        float h = rows * rh + footH + 2.0f;
+        ImGui::SetNextWindowPos(ImVec2(anchor.x, anchor.y - h - 6.0f));
+        ImGui::SetNextWindowSize(ImVec2(w, h));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::Begin("##mention", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBackground |
+                     ImGuiWindowFlags_NoScrollWithMouse);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 o = ImGui::GetWindowPos();
+        dl->AddRectFilled(o, ImVec2(o.x + w, o.y + h), Fade(t.Section, a));
+        dl->AddRect(o, ImVec2(o.x + w, o.y + h), Fade(Lighten(t.Border, 0.15f), a));
+        int clicked = -1;
+        for (int r = 0; r < rows; r++)
+        {
+            int k = g_mentTop + r;
+            const std::string& rel = hits[k].first;
+            ImVec2 rmn(o.x + 1.0f, o.y + 1.0f + r * rh), rmx(o.x + w - 1.0f, rmn.y + rh);
+            ImGui::SetCursorScreenPos(rmn);
+            ImGui::PushID(k);
+            ImGui::InvisibleButton("##file", ImVec2(rmx.x - rmn.x, rh));
+            if (ImGui::IsItemHovered() && (ImGui::GetIO().MouseDelta.x != 0.0f || ImGui::GetIO().MouseDelta.y != 0.0f))
+                g_mentSel = k;
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) clicked = k;
+            ImGui::PopID();
+            bool sel = (k == g_mentSel);
+            if (sel)
+            {
+                dl->AddRectFilled(rmn, rmx, Fade(t.Element, a));
+                dl->AddRectFilled(rmn, ImVec2(rmn.x + 2.0f, rmx.y), Fade(t.Accent, a));
+            }
+            float cy = rmn.y + rh * 0.5f;
+            size_t cut = rel.find_last_of('/');
+            std::string name = cut == std::string::npos ? rel : rel.substr(cut + 1);
+            std::string dirp = cut == std::string::npos ? std::string() : rel.substr(0, cut);
+            float room = rmx.x - rmn.x - 28.0f;
+            float dw = dirp.empty() ? 0.0f : TextW(g_mono, 10.5f, dirp.c_str()) + 10.0f;
+            if (dw > room * 0.55f) dw = room * 0.55f;
+            Text(dl, g_body, 13.0f, ImVec2(rmn.x + 14.0f, cy - 8.0f),
+                 Fade(sel ? t.Text : LerpCol(t.TextInactive, t.Text, 0.75f), a),
+                 Ellipsize(g_body, 13.0f, name, room - dw).c_str());
+            if (!dirp.empty())
+                Text(dl, g_mono, 10.5f, ImVec2(rmx.x - 12.0f - dw, cy - 6.0f), Fade(t.TextInactive, a * 0.8f),
+                     Ellipsize(g_mono, 10.5f, dirp, dw - 10.0f).c_str());
+        }
+        float fy = o.y + 1.0f + rows * rh;
+        dl->AddLine(ImVec2(o.x, fy + 0.5f), ImVec2(o.x + w, fy + 0.5f), Fade(t.Border, a));
+        char info[64];
+        snprintf(info, sizeof(info), "%d file%s", (int)hits.size(), hits.size() == 1 ? "" : "s");
+        Text(dl, g_mono, 11.0f, ImVec2(o.x + 14.0f, fy + 6.0f), Fade(t.TextInactive, a * 0.8f), info);
+        const char* keys = "up/down  enter to pick  esc";
+        Text(dl, g_mono, 11.0f, ImVec2(o.x + w - 14.0f - TextW(g_mono, 11.0f, keys), fy + 6.0f),
+             Fade(t.TextInactive, a * 0.8f), keys);
+        if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0.0f)
+            g_mentSel = VMax(0, VMin((int)hits.size() - 1, g_mentSel - (int)ImGui::GetIO().MouseWheel));
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        return clicked;
+    }
+
+    // Finds the @-token the caret is sitting in: the last "@" at a word
+    // boundary, with nothing after it but the word itself.
+    bool MentionToken(const std::string& text, std::string& q)
+    {
+        size_t at = text.find_last_of('@');
+        if (at == std::string::npos) return false;
+        if (at > 0 && !isspace((unsigned char)text[at - 1])) return false;
+        for (size_t i = at + 1; i < text.size(); i++)
+            if (isspace((unsigned char)text[i])) return false;
+        q = text.substr(at + 1);
+        return true;
+    }
     // The command list, in its own top-level window above the composer so it
     // draws over the messages and takes clicks. Returns a clicked command's
     // index into st.commands, or -1.
@@ -2105,6 +2201,46 @@ namespace
         else
             g_slashSel = g_slashTop = 0;
 
+        // @-mentions: the word the draft ends in, when it starts with "@".
+        std::string mentQ;
+        bool ment = canType && wasActive && MentionToken(g_input, mentQ);
+        if (!ment)
+        {
+            g_mentHits.clear();
+            g_mentQ.clear();
+        }
+        else if (mentQ != g_mentQ || g_mentRoot != st.cwd)
+        {
+            // Extending a query only drops rows: the files that matched
+            // before are the only ones that can match now, so a fast typist
+            // never pays for the same walk twice.
+            bool refine = g_mentRoot == st.cwd && !g_mentHits.empty() &&
+                          mentQ.size() > g_mentQ.size() && mentQ.compare(0, g_mentQ.size(), g_mentQ) == 0;
+            if (refine)
+                g_mentHits.erase(std::remove_if(g_mentHits.begin(), g_mentHits.end(),
+                                               [&](const std::pair<std::string, std::wstring>& h)
+                                               { return !HasNoCase(h.first, mentQ); }),
+                                g_mentHits.end());
+            else
+            {
+                g_mentHits.clear();
+                SearchFor(Widen(st.cwd.c_str()), mentQ, g_mentHits);
+            }
+            g_mentQ = mentQ;
+            g_mentRoot = st.cwd;
+            g_mentSel = g_mentTop = 0;
+        }
+        if (!ment || mentQ.empty()) g_mentDismissed = false;
+        bool mentOpen = ment && !g_mentDismissed && !g_mentHits.empty();
+        if (mentOpen)
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))   g_mentSel--;
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) g_mentSel++;
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape))  { g_mentDismissed = true; mentOpen = false; g_escTaken = true; }
+            g_mentSel = VMax(0, VMin((int)g_mentHits.size() - 1, g_mentSel));
+        }
+        else
+            g_mentSel = g_mentTop = 0;
         ImVec2 inMn(bmn.x + 13.0f, bmn.y + 11.0f + chipRowH);
         ImGui::SetCursorScreenPos(inMn);
         ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
@@ -2133,6 +2269,35 @@ namespace
         ImGui::PopFont();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(3);
+
+        if (mentOpen)
+        {
+            int picked = MentionPopup(g_mentHits, bmn, VMin(620.0f, bmx.x - bmn.x), a);
+            const std::string& rel = g_mentHits[VMax(0, VMin((int)g_mentHits.size() - 1, g_mentSel))].first;
+            if (picked >= 0)
+            {
+                g_input.resize(g_input.size() - mentQ.size());
+                g_pending = g_input + rel + " ";
+                g_input = g_pending;
+                g_pendingSet = true;
+                g_focusInput = true;
+                g_mentQ.clear();
+                g_mentHits.clear();
+            }
+            else if (enter && rel != mentQ)
+            {
+                // Enter takes the highlighted file; typing it out in full
+                // sends instead, so a deliberate path never traps you.
+                g_input.resize(g_input.size() - mentQ.size());
+                g_pending = g_input + rel + " ";
+                g_input = g_pending;
+                g_pendingSet = true;
+                g_focusInput = true;
+                g_mentQ.clear();
+                g_mentHits.clear();
+                enter = false;
+            }
+        }
 
         if (slash)
         {
@@ -2363,12 +2528,13 @@ namespace
     // wants. Dot folders and the usual build trees are skipped: in a home
     // folder they outnumber everything worth mentioning. The walk stops at
     // 60 hits or 20k files, and only runs when the query changes.
-    void SearchFor(const std::wstring& root, const std::string& q)
+    void SearchFor(const std::wstring& root, const std::string& q,
+                   std::vector<std::pair<std::string, std::wstring>>& out)
     {
         std::vector<std::wstring> queue;
         queue.push_back(root);
         int visited = 0;
-        for (size_t qi = 0; qi < queue.size() && g_fileHits.size() < 60; qi++)
+        for (size_t qi = 0; qi < queue.size() && out.size() < 60; qi++)
         {
             const std::wstring dir = queue[qi];
             WIN32_FIND_DATAW fd;
@@ -2393,8 +2559,8 @@ namespace
                 while (!relW.empty() && (relW[0] == L'\\' || relW[0] == L'/')) relW.erase(0, 1);
                 std::string rel = Narrow(relW);
                 for (auto& ch : rel) if (ch == '\\') ch = '/';
-                if (HasNoCase(rel, q)) g_fileHits.push_back({ rel, full });
-                if (g_fileHits.size() >= 60) break;
+                if (HasNoCase(rel, q)) out.push_back({ rel, full });
+                if (out.size() >= 60) break;
             } while (::FindNextFileW(h, &fd));
             ::FindClose(h);
         }
@@ -2522,7 +2688,7 @@ namespace
         {
             g_fileQueryRun = g_fileQuery;
             g_fileHits.clear();
-            if (g_fileQuery[0]) SearchFor(root, g_fileQuery);
+            if (g_fileQuery[0]) SearchFor(root, g_fileQuery, g_fileHits);
         }
         if (picked && !g_fileHits.empty()) { Mention(g_fileHits[0].first); g_fileQuery[0] = 0; }
 
