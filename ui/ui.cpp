@@ -1079,7 +1079,12 @@ namespace
         dl->AddRectFilled(bmn, bmx, Fade(t.Section, alpha), 4.0f);
         Text(dl, g_mono, 10.5f, ImVec2(bmn.x + 6.0f, bmn.y + 2.0f), Fade(t.TextInactive, alpha * 0.9f), buf);
     }
-    struct DiffRow { int kind; std::string text; };   // -1 gone, 0 same, 1 new
+    struct DiffRow
+    {
+        int kind;                 // -1 gone, 0 same, 1 new
+        std::string text;
+        int hi0 = 0, hi1 = 0;     // the bytes that changed within the line
+    };
 
     // Line diff for an edit: matching lines are context, the rest are shown
     // as removed and added. A big pair of blocks gives up on the O(n*m)
@@ -1132,6 +1137,40 @@ namespace
             else
                 out.push_back({ -1, A[lead + i++] });
         }
+        // Pair the lines a rewrite replaced and mark the bytes that differ,
+        // so a one-word edit lights up that word instead of the whole line.
+        auto charStart = [](const std::string& s, size_t i) {
+            while (i > 0 && i < s.size() && ((unsigned char)s[i] & 0xC0) == 0x80) i--;
+            return i;
+        };
+        auto charEnd = [](const std::string& s, size_t i) {
+            while (i < s.size() && ((unsigned char)s[i] & 0xC0) == 0x80) i++;
+            return i;
+        };
+        for (size_t i = 0; i < out.size();)
+        {
+            if (out[i].kind != -1) { i++; continue; }
+            size_t j = i; while (j < out.size() && out[j].kind == -1) j++;
+            size_t k = j; while (k < out.size() && out[k].kind == 1) k++;
+            size_t pairs = (j - i) < (k - j) ? (j - i) : (k - j);
+            for (size_t q = 0; q < pairs; q++)
+            {
+                DiffRow& old = out[i + q];
+                DiffRow& neu = out[j + q];
+                size_t lim = old.text.size() < neu.text.size() ? old.text.size() : neu.text.size(), p = 0, s = 0;
+                while (p < lim && old.text[p] == neu.text[p]) p++;
+                while (s < lim - p && old.text[old.text.size() - 1 - s] == neu.text[neu.text.size() - 1 - s]) s++;
+                if (p == 0 && s == 0) continue;                     // nothing in common
+                size_t o1 = charEnd(old.text, old.text.size() - s);
+                size_t n1 = charEnd(neu.text, neu.text.size() - s);
+                size_t o0 = charStart(old.text, p), n0 = charStart(neu.text, p);
+                // A span that is most of the line says nothing the row tint
+                // does not already say.
+                if (o1 > o0 && (o1 - o0) * 10 < old.text.size() * 7) { old.hi0 = (int)o0; old.hi1 = (int)o1; }
+                if (n1 > n0 && (n1 - n0) * 10 < neu.text.size() * 7) { neu.hi0 = (int)n0; neu.hi1 = (int)n1; }
+            }
+            i = k;
+        }
     }
 
     // Draws the rows and returns the height they took. Rows past the cap are
@@ -1156,8 +1195,17 @@ namespace
                                   Fade(r.kind > 0 ? IM_COL32(122, 208, 143, 255) : IM_COL32(226, 116, 116, 255),
                                        alpha * 0.10f));
             Text(dl, g_mono, 11.5f, ImVec2(p.x + 2.0f, y + 2.0f), c, r.kind > 0 ? "+" : r.kind < 0 ? "-" : " ");
-            Text(dl, g_mono, 11.5f, ImVec2(p.x + 14.0f, y + 2.0f), c,
-                 Ellipsize(g_mono, 11.5f, r.text, w - 18.0f).c_str());
+            std::string line = Ellipsize(g_mono, 11.5f, r.text, w - 18.0f);
+            if (r.hi1 > r.hi0 && line == r.text)
+            {
+                // The changed bytes, a shade stronger than the row's tint.
+                float x0 = p.x + 14.0f + TextW(g_mono, 11.5f, r.text.c_str(), r.text.c_str() + r.hi0);
+                float x1 = p.x + 14.0f + TextW(g_mono, 11.5f, r.text.c_str(), r.text.c_str() + r.hi1);
+                dl->AddRectFilled(ImVec2(x0 - 1.0f, y + 1.0f), ImVec2(x1 + 1.0f, y + lineH - 1.0f),
+                                  Fade(r.kind > 0 ? IM_COL32(122, 208, 143, 255) : IM_COL32(226, 116, 116, 255),
+                                       alpha * 0.26f), 2.0f);
+            }
+            Text(dl, g_mono, 11.5f, ImVec2(p.x + 14.0f, y + 2.0f), c, line.c_str());
             y += lineH;
         }
         if (more)
@@ -2455,6 +2503,24 @@ namespace
         }
         else
             g_mentSel = g_mentTop = 0;
+
+        // Up on an empty draft brings back the prompt you just sent, with its
+        // attachments, so a typo can be fixed and sent again instead of
+        // retyped. It only fires in an empty composer with no popup open.
+        bool composerActive = ImGui::GetStateStorage()->GetBool(ImGui::GetID("##composeactive"));
+        if (composerActive && !mentOpen && g_input.empty() && g_pendingAtts.empty() &&
+            ImGui::IsKeyPressed(ImGuiKey_UpArrow, false))
+        {
+            for (size_t k = st.msgs.size(); k > 0; k--)
+            {
+                const chat::Message& prev = st.msgs[k - 1];
+                if (prev.role != chat::Message::User) continue;
+                if (prev.text.empty()) continue;
+                ComposerSet(prev.text, false);
+                g_pendingAtts = prev.attachments;
+                break;
+            }
+        }
         ImVec2 inMn(bmn.x + 13.0f, bmn.y + 11.0f + chipRowH);
         ImGui::SetCursorScreenPos(inMn);
         ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
