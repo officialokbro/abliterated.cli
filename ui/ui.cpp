@@ -2087,8 +2087,16 @@ std::string g_resumeNext;
             ImGui::Dummy(ImVec2(w, 30.0f));
         }
 
+        // Content can grow after its revision settled: a tool card opening to
+        // the buttons it is asking with, a diff, an image. That drags the bottom
+        // out from under a view pinned to it, and a question can end up half
+        // hidden behind the composer, so the pin follows the growth too.
+        static float lastMaxY = -1.0f;
+        float maxY = ImGui::GetScrollMaxY();
+        bool grew = maxY > lastMaxY + 0.5f;
+        lastMaxY = maxY;
         if (g_findJump) { ImGui::SetScrollY(0.0f); g_findJump = false; }   // matches start at the top
-        else if ((st.revision != g_lastRev && stick) || g_forceScroll) ImGui::SetScrollHereY(1.0f);
+        else if ((st.revision != g_lastRev && stick) || g_forceScroll || (stick && grew)) ImGui::SetScrollHereY(1.0f);
         g_lastRev = st.revision;
         g_forceScroll = false;
 
