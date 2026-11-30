@@ -1429,6 +1429,48 @@ namespace
                 h = y - p.y;
             }
 
+            // Copy the row: the prompt as typed, or the agent's prose with its
+            // fences, without the tool cards or the thinking.
+            {
+                bool any = m.role == chat::Message::User ? !m.text.empty() : false;
+                if (m.role == chat::Message::Assistant)
+                    for (const auto& b : m.blocks)
+                        if (b.kind == chat::Block::Text && !b.text.empty()) { any = true; break; }
+                if (any)
+                {
+                    ImGui::PushID((int)mi);
+                    ImGuiID cid = ImGui::GetID("##mcopy");
+                    bool flash = g_copiedId == cid && ImGui::GetTime() - g_copiedAt < 1.4;
+                    if (flash || ImGui::IsMouseHoveringRect(p, ImVec2(p.x + w, p.y + h)))
+                    {
+                        const char* lbl = flash ? "copied" : "copy";
+                        float lw = TextW(g_mono, 11.0f, lbl);
+                        ImVec2 bmn(floorf(p.x + w - lw - 14.0f), p.y - 1.0f), bmx(p.x + w, p.y + 17.0f);
+                        ImGui::SetCursorScreenPos(bmn);
+                        ImGui::InvisibleButton("##mcopy", ImVec2(bmx.x - bmn.x, bmx.y - bmn.y));
+                        bool bh = ImGui::IsItemHovered();
+                        if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+                        {
+                            std::string all = m.text;
+                            if (m.role == chat::Message::Assistant)
+                                for (const auto& b : m.blocks)
+                                    if (b.kind == chat::Block::Text && !b.text.empty())
+                                    {
+                                        if (!all.empty()) all += "\n\n";
+                                        all += b.text;
+                                    }
+                            ImGui::SetClipboardText(all.c_str());
+                            g_copiedId = cid;
+                            g_copiedAt = ImGui::GetTime();
+                        }
+                        dl->AddRectFilled(bmn, bmx, Fade(bh ? t.ElementHover : t.Element, a * 0.9f), 9.0f);
+                        Text(dl, g_mono, 11.0f, ImVec2(bmn.x + 7.0f, bmn.y + 2.0f),
+                             Fade(bh || flash ? t.Text : t.TextInactive, a), lbl);
+                    }
+                    ImGui::PopID();
+                }
+            }
+
             ImGui::SetCursorScreenPos(ImVec2(o.x, p.y));
             ImGui::Dummy(ImVec2(w, h + 16.0f));
             rh.fp = fp;
