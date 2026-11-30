@@ -3005,7 +3005,15 @@ std::string g_resumeNext;
             dl->AddLine(ImVec2(c.x - 4.5f, c.y - 1.5f), ImVec2(c.x, c.y - 6.0f), ic, 1.6f);
             dl->AddLine(ImVec2(c.x + 4.5f, c.y - 1.5f), ImVec2(c.x, c.y - 6.0f), ic, 1.6f);
         }
-        const char* keys = busy ? "esc to stop   ctrl+enter queue" : "enter send   ctrl+enter queue";
+        // A waiting permission changes what esc does, so say that instead.
+        bool waiting = false;
+        for (const auto& m : st.msgs)
+        {
+            for (const auto& b : m.blocks) if (b.perm == chat::Perm::Pending) { waiting = true; break; }
+            if (waiting) break;
+        }
+        const char* keys = waiting ? "esc to deny   ctrl+enter queue"
+                          : busy ? "esc to stop   ctrl+enter queue" : "enter send   ctrl+enter queue";
         float kw = TextW(g_mono, 10.5f, keys);
         if (smn.x - 14.0f - kw > px + 6.0f)
             Text(dl, g_mono, 10.5f, ImVec2(smn.x - 14.0f - kw, fy + 15.0f), Fade(t.TextInactive, a * 0.7f), keys);
