@@ -1064,7 +1064,24 @@ namespace
         float rh = b.result.empty() ? 0.0f : g_mono->CalcTextSizeA(csz, FLT_MAX, innerW, b.result.c_str()).y;
         const float maxPart = 260.0f;
         dh = VMin(dh, maxPart); rh = VMin(rh, maxPart);
-        float permH = pending ? 78.0f : 0.0f;
+        // Permission buttons wrap, so an agent that offers four choices (allow
+        // once / always, deny once / always) still fits inside the card instead
+        // of spilling past its right edge.
+        auto PermButtonW = [&](const chat::PermOption& po) {
+            return VMin(innerW, VMax(84.0f, TextW(g_body, 13.0f, po.name.c_str()) + 32.0f));
+        };
+        int permRows = 1;
+        if (pending && !b.permOptions.empty())
+        {
+            float used = 0.0f;
+            for (const auto& po : b.permOptions)
+            {
+                float bw = PermButtonW(po);
+                if (used > 0.0f && used + 8.0f + bw > innerW) { permRows++; used = 0.0f; }
+                used += (used > 0.0f ? 8.0f : 0.0f) + bw;
+            }
+        }
+        float permH = pending ? 78.0f + (float)(permRows - 1) * 36.0f : 0.0f;
         float bodyH = pad + (dh > 0 ? dh + 10.0f : 0.0f) + (rh > 0 ? 16.0f + rh + 10.0f : 0.0f) + permH;
         float h = headH + bodyH * EaseF(Ease::OutCubic, ex);
 
@@ -1140,8 +1157,8 @@ namespace
                     Text(dl, g_body, 12.5f, ImVec2(mn.x + pad, by + 18.0f), Fade(t.TextInactive, ba), pt.c_str());
                 }
                 // One button per choice the agent offers; the first "allow" is primary.
-                const float bh2 = 28.0f, byy = by + 40.0f;
-                float bx = mn.x + pad;
+                const float bh2 = 28.0f;
+                float bx = mn.x + pad, byy = by + 40.0f;
                 bool primaryUsed = false;
                 int picked = -1;
                 for (int oi = 0; oi < (int)b.permOptions.size(); oi++)
@@ -1150,7 +1167,12 @@ namespace
                     bool allowKind = po.kind.compare(0, 5, "allow") == 0;
                     bool primary = allowKind && !primaryUsed;
                     primaryUsed |= primary;
-                    float bw = VMax(84.0f, TextW(g_body, 13.0f, po.name.c_str()) + 32.0f);
+                    float bw = PermButtonW(po);
+                    if (bx > mn.x + pad && bx + bw > mn.x + pad + innerW)
+                    {
+                        bx = mn.x + pad;
+                        byy += bh2 + 8.0f;
+                    }
                     char bid[24]; snprintf(bid, sizeof(bid), "##perm%d", oi);
                     if (WipeButton(bid, ImVec2(bx, byy), ImVec2(bx + bw, byy + bh2), po.name.c_str(), ba, primary,
                                    Glyph::None, false, 13.0f))
@@ -1218,6 +1240,12 @@ namespace
             mix(b.summary.size());
             mix((uint64_t)(uintptr_t)b.permText.data());
             mix(b.permText.size());
+            mix(b.permOptions.size());
+            for (const auto& po : b.permOptions)
+            {
+                mix((uint64_t)(uintptr_t)po.name.data());
+                mix(po.name.size());
+            }
             mix((uint64_t)b.expanded | ((uint64_t)b.done << 1) | ((uint64_t)b.error << 2) | ((uint64_t)b.perm << 3));
         }
         return h;
@@ -2762,6 +2790,7 @@ void ui::Draw()
 
     chat::Pump();
     SyncModels();
+
 
     // Window growth: ~0.55s each way.
     float target = g_chatMode ? 1.0f : 0.0f;
