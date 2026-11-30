@@ -56,7 +56,7 @@ an empty chat offers the folder's last session on one line — `resume` plus its
 the transcript is the agent's transcript, not a transcript of its stdout: thinking folds into one dim line you can open, tool calls become cards with the file, the diff, the output and the permission prompt inside them, and a file edit is drawn as a line diff with the changed words lit up.
 
 - **tool cards** — collapsed by one click, with the summary on the header. an edit shows a diff, a write shows additions, a command shows its output. what got cut off says `n more lines` in the corner instead of stopping mid-sentence.
-- **permissions** — a tool that wants to do something asks inside its own card (`allow` / `deny`, plus whatever options the agent offers). the window title says `needs you` while one is waiting, and the taskbar button flashes if the window is in the background.
+- **permissions** — a tool that wants to do something asks inside its own card (`allow` / `deny`, plus whatever options the agent offers). the chat's state chip and the window title both say `needs you` while one is waiting, and the taskbar button flashes if the window is in the background.
 - **copy** — the `copy` chip on a row puts that message on the clipboard, tool output included.
 - **filters** — `ctrl+f` filters the transcript to the turns that mention a word; the fields on the files and chats tabs filter those lists the same way, and `enter` in the chats filter looks inside the transcripts, so a chat can be found by what was said in it and not only by its title.
 - **queue** — `ctrl+enter` queues a message while a turn is running. queued messages sit above the composer with an `x` on each.
@@ -78,7 +78,7 @@ the transcript is the agent's transcript, not a transcript of its stdout: thinki
 | `shift+enter` | new line |
 | `ctrl+enter` | queue it for when the turn ends |
 | `up` | on an empty draft, brings back the prompt you just sent |
-| `esc` | stop the turn; clear a filter or close the find box first |
+| `esc` | stop the turn - a waiting permission is answered with a deny as it stops; clear a filter or close the find box first |
 | `ctrl+f` | filter the transcript |
 | `ctrl+k` | the command palette: commands and every session |
 | `ctrl+n` | new chat |
