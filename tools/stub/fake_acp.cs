@@ -84,6 +84,15 @@ public class FakeAcp
 
             if (meth == "session/new" || meth == "session/load")
             {
+                // A real agent replays the conversation it loaded, then
+                // answers the request that asked for it.
+                if (meth == "session/load")
+                {
+                    Update("user_message_chunk",
+                        "\"messageId\":\"u1\",\"content\":{\"type\":\"text\",\"text\":\"what does the drain do\"}");
+                    Update("agent_message_chunk",
+                        "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"it drains one job at a time\"}");
+                }
                 Result(id, "{\"sessionId\":\"" + Sid + "\",\"configOptions\":[" +
                     "{\"id\":\"model\",\"name\":\"Model\",\"category\":\"model\",\"currentValue\":\"stub-model\"," +
                     "\"options\":[{\"value\":\"stub-model\",\"name\":\"Stub Model\"},{\"value\":\"stub-model-2\",\"name\":\"Stub Model 2\"}]}," +
@@ -91,7 +100,6 @@ public class FakeAcp
                     "\"options\":[{\"value\":\"default\",\"name\":\"Default\"},{\"value\":\"yolo\",\"name\":\"Yolo\"}]}]}");
                 continue;
             }
-
             if (meth == "session/prompt")
             {
                 promptId = id;
@@ -104,7 +112,14 @@ public class FakeAcp
                     "\"messageId\":\"m2\",\"content\":{\"type\":\"text\",\"text\":" + Quote(Prose) + "}");
                 Update("usage_update", "\"used\":17000,\"size\":200000,\"cost\":{\"amount\":0.0042,\"currency\":\"USD\"}");
 
-                if (line.Contains("edit"))
+                if (line.Contains("slow"))
+                {
+                    // A turn that stays open until the client cancels it, the
+                    // way a long tool call looks from the app's side.
+                    Update("agent_message_chunk",
+                        "\"messageId\":\"m2\",\"content\":{\"type\":\"text\",\"text\":\"working on it\"}");
+                }
+                else if (line.Contains("edit"))
                 {
                     Update("tool_call",
                         "\"toolCallId\":\"t1\",\"title\":\"Edit src/worker/queue.cpp\",\"kind\":\"edit\",\"status\":\"pending\"," +
@@ -134,7 +149,11 @@ public class FakeAcp
                 continue;
             }
 
-            if (meth == "session/cancel") continue;
+            if (meth == "session/cancel")
+            {
+                if (promptId >= 0) { Result(promptId, "{\"stopReason\":\"cancelled\"}"); promptId = -1; }
+                continue;
+            }
 
             // set_config_option, delete, anything else: a plain success.
             Result(id, "{}");
