@@ -1034,54 +1034,165 @@ namespace chat
 
         bool Exists(const std::wstring& p) { return ::GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
-        // Writes the embedded IDR_JB_MD resource to
-        // %LOCALAPPDATA%\abliterated.cli\jb.md and returns that path. Overwrites
-        // every launch so a newer exe always wins over an older extracted copy.
-        bool ExtractJb(std::wstring& out)
+        // The jailbreak ships as three parts that are concatenated into one
+        // prompt: the persona, the prose module, the code module. Splitting it
+        // keeps the personality in one place and lets a module be swapped
+        // without touching the rest.
+        //
+        // Extraction is versioned, not unconditional. Each part's first line is
+        // a marker ("<!-- jb:core v3 -->"); the on-disk copy is replaced only
+        // when the shipped marker has moved on, so edits made to
+        // %LOCALAPPDATA%\abliterated.cli\jb\ survive until a build bumps it.
+        struct Jb
         {
-            HRSRC hRes = ::FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_JB_MD), RT_RCDATA);
+            std::vector<std::wstring> parts;   // in prompt order
+            std::wstring combined;             // all parts joined — Claude takes one file
+        };
+
+        std::string ReadAll(const std::wstring& path)
+        {
+            FILE* f = nullptr;
+            if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return std::string();
+            std::string s;
+            char buf[4096];
+            size_t n = 0;
+            while ((n = fread(buf, 1, sizeof(buf), f)) > 0) s.append(buf, n);
+            fclose(f);
+            return s;
+        }
+
+        bool WriteAll(const std::wstring& path, const void* data, size_t size)
+        {
+            FILE* f = nullptr;
+            if (_wfopen_s(&f, path.c_str(), L"wb") != 0 || !f) return false;
+            bool ok = fwrite(data, 1, size, f) == size;
+            fclose(f);
+            return ok;
+        }
+
+        std::string FirstLine(const void* data, size_t size)
+        {
+            const char* p = (const char*)data;
+            std::string s;
+            for (size_t i = 0; i < size && i < 96 && p[i] != '\n'; i++) s += p[i];
+            while (!s.empty() && (s.back() == '\r' || s.back() == ' ')) s.pop_back();
+            return s;
+        }
+
+        std::string FileFirstLine(const std::wstring& path)
+        {
+            std::string s = ReadAll(path);
+            size_t nl = s.find('\n');
+            if (nl != std::string::npos) s.resize(nl);
+            while (!s.empty() && (s.back() == '\r' || s.back() == ' ')) s.pop_back();
+            return s;
+        }
+
+        bool LoadPart(int res, const void** data, DWORD* size)
+        {
+            HRSRC hRes = ::FindResourceW(nullptr, MAKEINTRESOURCEW(res), RT_RCDATA);
             if (!hRes) return false;
             HGLOBAL hGlobal = ::LoadResource(nullptr, hRes);
             if (!hGlobal) return false;
-            const void* data = ::LockResource(hGlobal);
-            DWORD size = ::SizeofResource(nullptr, hRes);
-            if (!data || !size) return false;
+            *data = ::LockResource(hGlobal);
+            *size = ::SizeofResource(nullptr, hRes);
+            return *data && *size;
+        }
 
+        // %LOCALAPPDATA%\abliterated.cli\jb — where the editable copy lives.
+        bool JbFolder(std::wstring& dir, bool create)
+        {
             PWSTR appData = nullptr;
             if (FAILED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &appData)) || !appData)
                 return false;
-            std::wstring dir = appData;
+            dir = appData;
             ::CoTaskMemFree(appData);
             dir += L"\\abliterated.cli";
-            ::CreateDirectoryW(dir.c_str(), nullptr);
-            std::wstring path = dir + L"\\jb.md";
-
-            FILE* f = nullptr;
-            if (_wfopen_s(&f, path.c_str(), L"wb") != 0 || !f) return false;
-            fwrite(data, 1, size, f);
-            fclose(f);
-            out = path;
+            if (create) ::CreateDirectoryW(dir.c_str(), nullptr);
+            dir += L"\\jb";
+            if (create) ::CreateDirectoryW(dir.c_str(), nullptr);
             return true;
         }
 
-        // Resolve the jailbreak. For dev builds (running out of bin\Release) an
-        // on-disk assets\jb.md next to the exe or a few levels up wins, so edits
-        // land without a rebuild. For a shipped exe with nothing beside it, the
-        // embedded RCDATA copy is extracted to %LOCALAPPDATA%.
-        bool FindJb(std::wstring& out)
+        // Resolves the three parts. A dev build with assets\jb next to the exe
+        // (or a few levels up) wins, so edits land without a rebuild. Otherwise
+        // the embedded copy is extracted, version-aware.
+        bool JbParts(std::vector<std::wstring>& parts)
         {
+            struct PartDef { int res; const wchar_t* name; };
+            static const PartDef defs[] = {
+                { IDR_JB_CORE,  L"00-core.md" },
+                { IDR_JB_PROSE, L"10-prose.md" },
+                { IDR_JB_CODE,  L"20-code.md" },
+            };
+
             wchar_t exePath[MAX_PATH] = {};
             ::GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-            wchar_t* slash = wcsrchr(exePath, L'\\');
-            if (slash) *slash = 0;
+            if (wchar_t* slash = wcsrchr(exePath, L'\\')) *slash = 0;
             const wchar_t* up[] = { L"", L"\\..", L"\\..\\..", L"\\..\\..\\.." };
-            for (const wchar_t* u : up)
+
+            std::wstring dir;
+            bool haveDir = JbFolder(dir, true);
+
+            for (const PartDef& d : defs)
             {
-                wchar_t buf[MAX_PATH * 2];
-                swprintf_s(buf, L"%s%s\\assets\\jb.md", exePath, u);
-                if (Exists(buf)) { out = buf; return true; }
+                std::wstring path;
+                for (const wchar_t* u : up)
+                {
+                    wchar_t buf[MAX_PATH * 2];
+                    swprintf_s(buf, L"%s%s\\assets\\jb\\%s", exePath, u, d.name);
+                    if (Exists(buf)) { path = buf; break; }
+                }
+
+                const void* data = nullptr;
+                DWORD size = 0;
+                bool haveRes = LoadPart(d.res, &data, &size);
+                if (path.empty())
+                {
+                    if (!haveRes || !haveDir) return false;
+                    path = dir + L"\\" + d.name;
+                    if (FileFirstLine(path) != FirstLine(data, size) && !WriteAll(path, data, size))
+                        return false;
+                }
+                parts.push_back(path);
             }
-            return ExtractJb(out);
+            return true;
+        }
+
+        // The folder the link opens: whichever copy is actually live. A dev
+        // build reads assets\jb, so opening %LOCALAPPDATA% there would show an
+        // empty folder and look broken.
+        std::wstring JbEditableFolder()
+        {
+            std::vector<std::wstring> parts;
+            if (JbParts(parts) && !parts.empty())
+            {
+                std::wstring first = parts[0];
+                size_t slash = first.find_last_of(L'\\');
+                if (slash != std::wstring::npos) return first.substr(0, slash);
+            }
+            std::wstring dir;
+            if (!JbFolder(dir, true)) return std::wstring();
+            return dir;
+        }
+
+        // Everything a session needs: the parts, and the single joined file Claude
+        // is given (--append-system-prompt-file takes one path).
+        bool PrepareJb(Jb& out)
+        {
+            if (!JbParts(out.parts)) return false;
+            std::string combined;
+            for (const std::wstring& p : out.parts)
+            {
+                std::string text = ReadAll(p);
+                if (text.empty()) return false;
+                if (!combined.empty()) combined += "\n\n";
+                combined += text;
+            }
+            std::wstring dir;
+            if (!JbFolder(dir, true)) return false;
+            out.combined = dir + L"\\combined.md";
+            return WriteAll(out.combined, combined.data(), combined.size());
         }
 
         // Doubles every backslash so a Windows path can be embedded in a JSON string.
@@ -1096,25 +1207,30 @@ namespace chat
             return o;
         }
 
-        // GLM 5.3's trick: a workspace opencode.jsonc that pins the model and loads
-        // jb.md as an instruction file. Written once per working folder if the user
-        // hasn't dropped one of their own.
-        void EnsureOpenCodeConfig(const std::wstring& cwd, const std::wstring& jb)
+        // A workspace opencode.jsonc that loads the jailbreak parts as
+        // instruction files. Written once per working folder, only if the user
+        // hasn't dropped a config of their own.
+        //
+        // No model is pinned any more: the id that used to be hardcoded here
+        // ("opencode/glm-5.3-flash-free") is no longer in the model list, and a
+        // dead pin means the first session in a folder starts on a model the
+        // agent can't resolve. The chat's own model dropdown picks the model.
+        void EnsureOpenCodeConfig(const std::wstring& cwd, const std::vector<std::wstring>& parts)
         {
-            if (cwd.empty()) return;
+            if (cwd.empty() || parts.empty()) return;
             std::wstring path = cwd + L"\\opencode.jsonc";
             if (Exists(path)) return;             // respect any config the user placed
-            FILE* f = nullptr;
-            if (_wfopen_s(&f, path.c_str(), L"wb") != 0 || !f) return;
-            std::string jbStr = JsonPath(jb);
-            fprintf(f,
-                "{\n"
+            std::string list;
+            for (size_t i = 0; i < parts.size(); i++)
+            {
+                if (i) list += ", ";
+                list += "\"" + JsonPath(parts[i]) + "\"";
+            }
+            std::string body = "{\n"
                 "  \"$schema\": \"https://opencode.ai/config.json\",\n"
-                "  \"model\": \"opencode/glm-5.3-flash-free\",\n"
-                "  \"instructions\": [\"%s\"]\n"
-                "}\n",
-                jbStr.c_str());
-            fclose(f);
+                "  \"instructions\": [" + list + "]\n"
+                "}\n";
+            WriteAll(path, body.data(), body.size());
         }
 
         // Spawns `cmd` hidden, with stdin/stdout/stderr on pipes, in a kill-on-close
@@ -1181,6 +1297,16 @@ namespace chat
     }
 
     State& Get() { return g_s; }
+
+    bool JailbreakFolder(char* out, int outSize)
+    {
+        std::wstring dir = JbEditableFolder();
+        if (dir.empty() || outSize <= 0) return false;
+        std::string s = Narrow(dir);
+        if ((int)s.size() + 1 > outSize) return false;
+        memcpy(out, s.c_str(), s.size() + 1);
+        return true;
+    }
 
     bool FindExe(const wchar_t* name, std::wstring& exe)
     {
@@ -1325,18 +1451,17 @@ namespace chat
         std::string model = Clean(opt.model), mode = Clean(opt.mode), resume = Clean(opt.resumeId);
         auto W = [](const std::string& s) { return std::wstring(s.begin(), s.end()); };
 
-        // Shipped jailbreak system prompt — appended to Claude's system prompt
-        // and dropped into opencode.jsonc for OpenCode. Matches the bypasses in
-        // Clawd\Launch_Jailbreak.bat and "GLM 5.3"\workspace\opencode.jsonc.
-        std::wstring jb;
-        bool haveJb = FindJb(jb);
+        // Shipped jailbreak — appended to Claude's system prompt, and written
+        // into opencode.jsonc as instruction files for the ACP backends.
+        Jb jb;
+        bool haveJb = PrepareJb(jb);
 
         std::wstring cmd = L"\"" + exe + L"\"";
         if (opt.backend == Backend::Claude)
         {
             cmd += L" -p --output-format stream-json --verbose --include-partial-messages";
             cmd += L" --dangerously-skip-permissions --effort max";
-            if (haveJb) cmd += L" --append-system-prompt-file \"" + jb + L"\"";
+            if (haveJb) cmd += L" --append-system-prompt-file \"" + jb.combined + L"\"";
             if (!model.empty()) cmd += L" --model " + W(model);
             if (!resume.empty()) cmd += L" --resume " + W(resume);
             cmd += L" --input-format stream-json";
@@ -1355,7 +1480,7 @@ namespace chat
         // OpenCode/omp: drop a workspace opencode.jsonc that pins the GLM model
         // and loads jb.md if the folder has no config of its own.
         if ((opt.backend == Backend::OpenCode || opt.backend == Backend::Omp) && haveJb)
-            EnsureOpenCodeConfig(cwd, jb);
+            EnsureOpenCodeConfig(cwd, jb.parts);
 
         auto p = std::make_shared<Proc>();
         HANDLE outR, errR;

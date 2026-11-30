@@ -137,6 +137,12 @@ namespace chat
     // Blocking; call it from a worker thread.
     bool ListOpenCodeModels(std::vector<std::string>& out);
 
+    // The editable copy of the jailbreak — the layered prompt the agent gets as
+    // its system prompt, extracted to %LOCALAPPDATA%\abliterated.cli\jb\.
+    // Fills `out` with that folder (UTF-8) for the launcher's link. The next
+    // session reads whatever is in there, so edits land without a rebuild.
+    bool JailbreakFolder(char* out, int outSize);
+
     bool Start(const Options& opt, std::string& err);
     void Send(const std::string& text);
     // text may be empty if there is at least one attachment. Images go through

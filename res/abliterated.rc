@@ -4,7 +4,13 @@
 // Alt-Tab, and the taskbar all get a crisp copy at the size they need.
 IDI_APP ICON "..\\assets\\icon.ico"
 
-// The jailbreak, embedded as RCDATA. session.cpp extracts it to
-// %LOCALAPPDATA%\abliterated.cli\jb.md at launch when no on-disk copy
-// exists next to the exe (so dev builds editing assets\jb.md still win).
-IDR_JB_MD RCDATA "..\\assets\\jb.md"
+// The jailbreak, embedded as RCDATA and extracted to
+// %LOCALAPPDATA%\abliterated.cli\jb\ at launch, one file per layer: the
+// persona, the prose module, the code module. They're concatenated into the
+// single prompt the agent is given.
+//
+// Each file's first line carries a version marker; extraction only replaces an
+// on-disk copy when the shipped marker is newer, so user edits survive.
+IDR_JB_CORE  RCDATA "..\\assets\\jb\\00-core.md"
+IDR_JB_PROSE RCDATA "..\\assets\\jb\\10-prose.md"
+IDR_JB_CODE  RCDATA "..\\assets\\jb\\20-code.md"

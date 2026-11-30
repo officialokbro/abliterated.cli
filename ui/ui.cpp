@@ -663,7 +663,28 @@ namespace
     void PageCaps(const char* s)
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        Caps(dl, ImGui::GetCursorScreenPos(), s, PageFade());
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float a = PageFade();
+        Caps(dl, p, s, a);
+
+        // Right-aligned on the same line: opens the editable jailbreak folder.
+        // Folded in here so every tool page carries it without a new row.
+        char dir[520];
+        if (g_host.OpenUrl && chat::JailbreakFolder(dir, (int)sizeof(dir)))
+        {
+            const char* label = "jailbreak";
+            const float fs = 11.0f;
+            float w = TextW(g_mono, fs, label);
+            float avail = ImGui::GetContentRegionAvail().x;
+            ImVec2 mn(p.x + avail - w - 6.0f, p.y - 2.0f);
+            ImGui::SetCursorScreenPos(mn);
+            bool clicked = ImGui::InvisibleButton("##jailbreak", ImVec2(w + 6.0f, 16.0f));
+            bool hot = ImGui::IsItemHovered();
+            Text(dl, g_mono, fs, ImVec2(mn.x + 3.0f, mn.y + 2.0f),
+                 Fade(hot ? theme().Accent : theme().TextInactive, a), label);
+            ImGui::SetCursorScreenPos(p);
+            if (clicked) g_host.OpenUrl(dir);
+        }
         ImGui::Dummy(ImVec2(1.0f, 16.0f));
     }
 

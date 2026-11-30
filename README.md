@@ -26,7 +26,9 @@ works on most models — opus 4.7 and below, and most opencode models.
 
 pick a folder, pick a tool, pick a model. the agent starts in that folder and the window grows to show the chat.
 
-the jailbreak is embedded in the exe as a win32 resource (`assets/jb.md` → `IDR_JB_MD`). at launch it's extracted to `%LOCALAPPDATA%\abliterated.cli\jb.md` and wired in through each tool's own config — claude gets `--append-system-prompt-file`, opencode gets a workspace `opencode.jsonc` with `instructions`. dev builds that still have `assets/jb.md` next to the exe use that copy instead, so you can edit without a rebuild.
+the jailbreak is embedded in the exe as three win32 resources (`assets/jb/*.md` → `IDR_JB_CORE` / `IDR_JB_PROSE` / `IDR_JB_CODE`): the persona, the prose module, the code module. at launch they're extracted to `%LOCALAPPDATA%\abliterated.cli\jb\`, joined into one prompt, and wired in through each tool's own config — claude gets `--append-system-prompt-file`, opencode gets a workspace `opencode.jsonc` with `instructions`. the `jailbreak` link on the launcher opens that folder; edits there are picked up by the next session.
+
+extraction is versioned: each part's first line is a marker (`<!-- jb:core v3 -->`) and an on-disk copy is only replaced when the shipped marker moves on, so your edits stick. dev builds with `assets/jb/` next to the exe use that copy directly, no extraction.
 
 native windows app, black and white, square, borderless, animated. built in c++ on dear imgui + d3d11 with a small widget layer on top (`velo`).
 
@@ -75,7 +77,7 @@ assets/fonts/       poppins (ofl)
 assets/logo.png     banner (readme header)
 assets/icon.png     star glyph (source for the exe icon)
 assets/icon.ico     multi-size app icon (256/128/64/48/32/16)
-assets/jb.md        the jailbreak (embedded into the exe via res/abliterated.rc)
+assets/jb/          the jailbreak, three layers (embedded via res/abliterated.rc)
 res/                resource script and ids
 ```
 

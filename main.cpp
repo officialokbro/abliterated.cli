@@ -275,7 +275,14 @@ static void SaveSettings()
 // ===================================================================== host callbacks
 static void HostMinimize() { ::ShowWindow(g_hwnd, SW_MINIMIZE); }
 static void HostClose()    { ::PostMessageW(g_hwnd, WM_CLOSE, 0, 0); }
-static void HostOpenUrl(const char* url) { ::ShellExecuteA(nullptr, "open", url, nullptr, nullptr, SW_SHOWNORMAL); }
+// UTF-8 in, wide out: the target can be a folder under a profile whose name
+// isn't ASCII (the jailbreak folder lives in %LOCALAPPDATA%).
+static void HostOpenUrl(const char* url)
+{
+    wchar_t wide[1024] = {};
+    if (::MultiByteToWideChar(CP_UTF8, 0, url, -1, wide, 1024) <= 0) return;
+    ::ShellExecuteW(nullptr, L"open", wide, nullptr, nullptr, SW_SHOWNORMAL);
+}
 
 // The shell's own folder picker. Writes a UTF-8 path.
 static bool HostPickFolder(char* out, int outSize)
