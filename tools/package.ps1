@@ -37,6 +37,8 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item $exe $stage
 Copy-Item -Recurse (Join-Path $root "assets") $stage
 Copy-Item (Join-Path $root "README.md") $stage
+  # The readme's screenshots live in docs/; without them the zip shows two broken images.
+if (Test-Path (Join-Path $root "docs")) { Copy-Item -Recurse (Join-Path $root "docs") $stage }
 
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal

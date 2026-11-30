@@ -54,7 +54,7 @@ namespace
     // ---- links shown in the launch prompt — point these at your own
     const char* kRepoUrl    = "https://github.com/braindeadpaster/abliterated.cli";
     const char* kProfileUrl = "https://github.com/braindeadpaster";
-    const char* kVersion    = "v1.2";
+    const char* kVersion    = "v1.3";
 
     // OpenCode's models come from `opencode models`, run on a worker thread the
     // first time the UI draws. The fetch state is heap-held and shared with the
