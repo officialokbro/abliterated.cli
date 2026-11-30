@@ -160,6 +160,13 @@ namespace
     // The configRev the saved effort was last checked against (RestoreEffort).
     int g_effortCheckedRev = -1;
 
+    // Filter for the transcript: typing narrows it to the turns that mention
+    // the query, so a long session can be searched without scrolling.
+    char g_findQ[80] = "";
+    bool g_findOn = false;
+    bool g_findFocus = false;
+    bool g_findJump = false;
+
     // Slash-command popup.
     int  g_slashSel = 0, g_slashTop = 0;
     // Set by whatever consumes Escape this frame, so the global shortcut at the
@@ -1452,8 +1459,42 @@ namespace
             ImGui::SetCursorScreenPos(o);
         }
 
+        // Search the transcript. A turn is kept when any of its messages or
+        // blocks mentions the query; its prompt stays with it, because the
+        // answer alone is rarely what you were looking for.
+        std::vector<char> hide(st.msgs.size(), 0);
+        int turnHits = 0, turnCount = 0;
+        for (size_t i = 0; i < st.msgs.size(); i++)
+            if (i == 0 || st.msgs[i].role == chat::Message::User) turnCount++;
+        if (g_findOn && g_findQ[0])
+        {
+            auto mentions = [&](const chat::Message& m) {
+                if (HasNoCase(m.text, g_findQ)) return true;
+                for (const auto& b : m.blocks)
+                {
+                    if (b.kind == chat::Block::Thinking) continue;
+                    if (HasNoCase(b.text, g_findQ) || HasNoCase(b.summary, g_findQ) ||
+                        HasNoCase(b.result, g_findQ) || HasNoCase(b.detail, g_findQ)) return true;
+                }
+                return false;
+            };
+            size_t i = 0;
+            const size_t n = st.msgs.size();
+            while (i < n)
+            {
+                size_t j = i + 1;
+                while (j < n && st.msgs[j].role != chat::Message::User) j++;
+                bool hit = false;
+                for (size_t k = i; k < j && !hit; k++) hit = mentions(st.msgs[k]);
+                if (hit) turnHits++;
+                else for (size_t k = i; k < j; k++) hide[k] = 1;
+                i = j;
+            }
+        }
+
         for (size_t mi = 0; mi < st.msgs.size(); mi++)
         {
+            if (hide[mi]) continue;
             chat::Message& m = st.msgs[mi];
             m.appear = theme().Animations ? Approach(m.appear, 1.0f, 9.0f, dt) : 1.0f;
             float e = EaseF(Ease::OutCubic, m.appear);
@@ -1638,7 +1679,8 @@ namespace
             ImGui::Dummy(ImVec2(w, 30.0f));
         }
 
-        if ((st.revision != g_lastRev && stick) || g_forceScroll) ImGui::SetScrollHereY(1.0f);
+        if (g_findJump) { ImGui::SetScrollY(0.0f); g_findJump = false; }   // matches start at the top
+        else if ((st.revision != g_lastRev && stick) || g_forceScroll) ImGui::SetScrollHereY(1.0f);
         g_lastRev = st.revision;
         g_forceScroll = false;
 
@@ -1660,8 +1702,55 @@ namespace
             Text(dl, g_body, 12.5f, ImVec2(ccx + 11.0f, pillMn.y + 6.0f), fg, "latest");
         }
 
-        ImGui::EndChild();
-        ImGui::PopStyleVar(3);
+        // ============================================================ find bar
+        // Pinned to the top right of the transcript, over the text it is
+        // filtering, the way a browser's find box sits over the page.
+        if (g_findOn)
+        {
+            const float bw = 286.0f, bh = 30.0f;
+            ImVec2 wp = ImGui::GetWindowPos();
+            ImVec2 bmx(wp.x + full - 22.0f, wp.y + 11.0f + bh);
+            ImVec2 bmn(bmx.x - bw, bmx.y - bh);
+            dl->AddRectFilled(bmn, bmx, Fade(t.Element, viewA), 8.0f);
+            dl->AddRect(bmn, bmx, Fade(t.Border, viewA), 8.0f);
+            float hitW = 62.0f;
+            ImGui::SetCursorScreenPos(ImVec2(bmn.x + 10.0f, bmn.y + 3.0f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Fade(t.Text, viewA)));
+            ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImGui::ColorConvertU32ToFloat4(Fade(t.TextInactive, viewA * 0.8f)));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 5.0f));
+            if (g_findFocus) { ImGui::SetKeyboardFocusHere(); g_findFocus = false; }
+            ImGui::SetNextItemWidth(bw - 22.0f - hitW);
+            ImGui::InputTextWithHint("##find", "filter turns", g_findQ, sizeof(g_findQ));
+            bool active = ImGui::IsItemActive();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(4);
+            if (active && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            {
+                g_findOn = false;
+                g_findQ[0] = 0;
+                g_escTaken = true;
+            }
+            char hits[32];
+            if (!g_findQ[0]) snprintf(hits, sizeof(hits), "%d turns", (int)st.msgs.size());
+            else if (turnHits == 0) snprintf(hits, sizeof(hits), "no match");
+            else snprintf(hits, sizeof(hits), "%d of %d turns", turnHits, turnCount);
+            ImU32 hc = (g_findQ[0] && turnHits == 0) ? t.Risky : t.TextInactive;
+            Text(dl, g_mono, 10.5f, ImVec2(bmx.x - 22.0f - TextW(g_mono, 10.5f, hits), bmn.y + 9.0f), Fade(hc, viewA), hits);
+            // The close chip: a submitted invisible button over an x.
+            ImGui::SetCursorScreenPos(ImVec2(bmx.x - 20.0f, bmn.y + 7.0f));
+            ImGui::InvisibleButton("##findclose", ImVec2(14.0f, 16.0f));
+            bool xhot = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) { g_findOn = false; g_findQ[0] = 0; }
+            ImU32 xc = Fade(xhot ? t.Text : t.TextInactive, viewA);
+            ImVec2 xm(bmx.x - 13.0f, bmn.y + 15.0f);
+            dl->AddLine(ImVec2(xm.x - 3.5f, xm.y - 3.5f), ImVec2(xm.x + 3.5f, xm.y + 3.5f), xc, 1.3f);
+            dl->AddLine(ImVec2(xm.x + 3.5f, xm.y - 3.5f), ImVec2(xm.x - 3.5f, xm.y + 3.5f), xc, 1.3f);
+            ImGui::SetCursorScreenPos(ImVec2(o.x, ImGui::GetCursorScreenPos().y));
+        }
+
+        ImGui::EndChild();        ImGui::PopStyleVar(3);
         ImGui::PopStyleColor(4);
     }
 
@@ -3494,6 +3583,22 @@ void ui::Draw()
     {
         if (ImGui::IsKeyPressed(ImGuiKey_1, false)) g_sideTab = 0;
         if (ImGui::IsKeyPressed(ImGuiKey_2, false)) g_sideTab = 1;
+        // Ctrl+F filters the transcript. It never eats the draft: the find box
+        // is its own field, and closing it puts the composer back in focus.
+        if (ImGui::IsKeyPressed(ImGuiKey_F, false))
+        {
+            g_findOn = !g_findOn;
+            if (g_findOn) { g_findFocus = true; g_findJump = true; }
+            else g_findQ[0] = 0;
+        }
+    }
+    // Escape closes the find box before it reaches the running turn.
+    if (g_findOn && !g_escTaken && !g_promptOpen && ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        g_findOn = false;
+        g_findQ[0] = 0;
+        g_escTaken = true;
+        g_focusInput = true;
     }
 }
 
