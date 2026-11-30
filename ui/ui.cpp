@@ -1529,7 +1529,8 @@ std::string g_resumeNext;
         ImVec2 sc(mn.x + 17.0f, mn.y + headH * 0.5f);
         if (pending)                DrawGlyph(dl, Glyph::Info, ImVec2(sc.x - 7, sc.y - 7), ImVec2(sc.x + 7, sc.y + 7), Fade(t.Accent, a));
         else if (!b.done)           Spinner(dl, sc, 5.5f, Fade(t.Text, a));
-        else if (b.error)           DrawGlyph(dl, Glyph::Cross, ImVec2(sc.x - 6, sc.y - 6), ImVec2(sc.x + 6, sc.y + 6), Fade(t.Risky, a));
+        else if (b.error || b.perm == chat::Perm::Denied)
+                                    DrawGlyph(dl, Glyph::Cross, ImVec2(sc.x - 6, sc.y - 6), ImVec2(sc.x + 6, sc.y + 6), Fade(t.Risky, a));
         else                        DrawGlyph(dl, Glyph::Check, ImVec2(sc.x - 6, sc.y - 6), ImVec2(sc.x + 6, sc.y + 6), Fade(t.TextInactive, a));
 
         float x = mn.x + 34.0f;
