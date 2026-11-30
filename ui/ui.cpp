@@ -1872,6 +1872,23 @@ namespace
         x += pw + 8.0f;
     }
 
+    // Height of the composer card: fixed for a line or two, then it grows with
+    // the draft up to a readable maximum instead of scrolling inside a
+    // three-line box. 124 is the old fixed height (65 for the input, 59 for the
+    // padding and the footer), so an empty draft looks exactly as before.
+    const float kInputMinH = 65.0f, kInputMaxH = 232.0f;
+
+    float ComposerCardH(float colW)
+    {
+        // Narrower than the input's own wrap width on purpose: measuring a hair
+        // narrow means the card is never a line short of what it draws.
+        float textH = 0.0f;
+        if (!g_input.empty())
+            textH = g_body->CalcTextSizeA(14.5f, FLT_MAX, VMax(80.0f, colW - 38.0f), g_input.c_str()).y;
+        float inputH = VMax(kInputMinH, VMin(kInputMaxH, textH + 12.0f));
+        return inputH + 59.0f + (g_pendingAtts.empty() ? 0.0f : 30.0f);
+    }
+
     void Composer(ImVec2 mn, ImVec2 mx, float a)
     {
         const Theme& t = theme();
@@ -1976,7 +1993,8 @@ namespace
         bool ctrlEnter = ImGui::InputTextMultiline("##compose", g_input.data(), (size_t)g_input.capacity() + 1,
                                                    ImVec2(bmx.x - inMn.x - 13.0f, VMax(20.0f, bmx.y - footH - 4.0f - inMn.y)),
                                                    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackAlways |
-                                                   ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_CallbackResize,
+                                                   ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_CallbackResize |
+                                                   ImGuiInputTextFlags_WordWrap,
                                                    ComposeCallback);
         bool enter = g_enterHit;
         ImGui::EndDisabled();
@@ -2597,7 +2615,7 @@ namespace
         // The conversation column: messages, queued messages, then the composer card.
         float colW = VMin(kColumnW, mw - 48.0f);
         float cx = floorf(x0 + (mw - colW) * 0.5f);
-        float cardH = 124.0f + (g_pendingAtts.empty() ? 0.0f : 30.0f);
+        float cardH = ComposerCardH(colW);
         float rise = (1.0f - a) * 16.0f;
         float cardTop = o.y + H - 18.0f - cardH + rise;
         float qh = QueueHeight();
