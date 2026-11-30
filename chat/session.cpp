@@ -2137,6 +2137,14 @@ namespace chat
         if (g_p->inW) { ::CloseHandle(g_p->inW); g_p->inW = nullptr; }
     }
 
+    bool AwaitingPermission()
+    {
+        for (const auto& m : g_s.msgs)
+            for (const auto& b : m.blocks)
+                if (b.perm == Perm::Pending) return true;
+        return false;
+    }
+
     void Pump()
     {
         if (!g_p) return;

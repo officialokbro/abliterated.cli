@@ -181,4 +181,7 @@ namespace chat
     std::string SessionTitle();
     void Stop();                       // closes stdin; killed if it lingers
     void Pump();                       // once per frame on the UI thread
+    // True while a tool call is waiting for an answer, which is the one
+    // state where the session will not move again without the user.
+    bool AwaitingPermission();
 }

@@ -51,6 +51,7 @@ static float g_anchorX = 0.0f, g_anchorY = 0.0f;  // centre the window grows aro
 static bool  g_sizing = false;                    // inside the user's size / move loop
 static bool  g_selfResize = false;                // our own SetWindowPos, not the user
 static bool  g_inFrame = false;
+static bool  g_focused = true;                   // window holds the foreground
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -388,6 +389,9 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
     switch (msg)
     {
+    case WM_ACTIVATE:
+        g_focused = LOWORD(wParam) != WA_INACTIVE;
+        return 0;
     case WM_NCCALCSIZE:
         // WS_THICKFRAME is only there for resizing: the client area is the whole window.
         if (wParam) return 0;
@@ -499,6 +503,43 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 }
 
 // One frame: follow the size the UI asks for, build the UI, present. Also
+// A turn that ends while the window is behind something has to be able to
+// say so: the taskbar button flashes, and the title carries the state for
+// the hover preview. Runs once per frame, and also while minimised.
+static void AttentionTick()
+{
+    chat::State& st = chat::Get();
+    static int  wasBusy = 0, wasPerm = 0;
+    static std::string titled;
+    int busy = st.busy ? 1 : 0;
+    int perm = chat::AwaitingPermission() ? 1 : 0;
+    bool finished = wasBusy && !busy;
+    bool asked = wasPerm == 0 && perm == 1;
+    if (!g_focused && (finished || asked))
+    {
+        FLASHWINFO fi = {};
+        fi.cbSize = sizeof(fi);
+        fi.hwnd = g_hwnd;
+        fi.dwFlags = FLASHW_ALL;
+        fi.uCount = 4;
+        ::FlashWindowEx(&fi);
+    }
+    wasBusy = busy;
+    wasPerm = perm;
+
+    std::string title = "abliterated.cli";
+    // A pending permission outranks a running turn: the session will sit
+    // there until someone clicks.
+    if (perm)      title += "  -  needs you";
+    else if (busy) title += "  -  working";
+    if (title != titled)
+    {
+        wchar_t w[96];
+        ::MultiByteToWideChar(CP_UTF8, 0, title.c_str(), -1, w, 96);
+        ::SetWindowTextW(g_hwnd, w);
+        titled = title;
+    }
+}
 // called from WM_SIZE while the user drags an edge.
 static void RenderFrame()
 {
@@ -681,8 +722,9 @@ static int Run()
         }
         if (!g_running) break;
 
-        // Minimised: nothing to draw, so don't spin.
-        if (::IsIconic(g_hwnd)) { ::Sleep(50); continue; }
+        // Minimised: nothing to draw, so don't spin. The agent's stream still
+        // has to move, or a turn that ends behind the taskbar never lands.
+        if (::IsIconic(g_hwnd)) { chat::Pump(); AttentionTick(); ::Sleep(50); continue; }
 
         // Window fade: in on open, out on close, then actually close.
         float dt = io.DeltaTime > 0.0f ? io.DeltaTime : 1.0f / 60.0f;
@@ -692,6 +734,7 @@ static int Run()
         ::SetLayeredWindowAttributes(g_hwnd, 0, (BYTE)(255.0f * (g_alpha < 0.0f ? 0.0f : g_alpha)), LWA_ALPHA);
 
         RenderFrame();
+        AttentionTick();
 
         // Persist while running, not only on the way out. SaveSettings() is a
         // no-op until the text changes, so this is a memcmp most of the time.
