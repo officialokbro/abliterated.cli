@@ -1254,6 +1254,9 @@ namespace
         return h;
     }
 
+    // Defined below; Messages() uses it to re-run a failed turn.
+    void Submit(const std::string& msg, const std::vector<chat::Attachment>& atts);
+
     void Messages(ImVec2 mn, ImVec2 mx, float viewA, float colW)
     {
         const Theme& t = theme();
@@ -1318,6 +1321,9 @@ namespace
 
             RowH& rh = g_rowH[mi];
             uint64_t fp = RowFingerprint(m);
+            // The last row can grow a retry chip once the turn settles, which
+            // the message itself does not record.
+            if (mi + 1 == st.msgs.size()) fp ^= (0x9E3779B1ull * (st.busy ? 3ull : 1ull)) ^ (st.ready ? 0x85EBCA6Bull : 0ull);
             if (rh.h > 0.0f && rh.w == w && rh.fp == fp &&
                 (p.y + rh.h + 16.0f < clipMin.y - kSlack || p.y > clipMax.y + kSlack))
             {
@@ -1352,6 +1358,41 @@ namespace
                 if (tw > w) tw = w;
                 float x = o.x + (w - tw) * 0.5f;
                 h = Wrapped(dl, g_mono, 11.5f, ImVec2(x, p.y), w, Fade(m.error ? t.Risky : t.TextInactive, a), m.text.c_str());
+
+                // A failed turn is a notice, so the prompt that produced it is
+                // the nearest user message above: offer to run it again.
+                if (m.error && mi + 1 == st.msgs.size() && st.ready && !st.busy)
+                {
+                    int src = -1;
+                    for (size_t k = mi; k > 0; k--)
+                        if (st.msgs[k - 1].role == chat::Message::User) { src = (int)(k - 1); break; }
+                    if (src >= 0)
+                    {
+                        const char* lbl = "retry";
+                        const float bw = 68.0f, bhh = 24.0f;
+                        ImVec2 bmn(floorf(o.x + (w - bw) * 0.5f), p.y + h + 8.0f), bmx(bmn.x + bw, p.y + h + 8.0f + bhh);
+                        ImGui::SetCursorScreenPos(bmn);
+                        ImGui::PushID((int)mi);
+                        ImGui::InvisibleButton("##retry", ImVec2(bw, bhh));
+                        bool hot = ImGui::IsItemHovered();
+                        bool hit = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+                        ImGui::PopID();
+                        if (hit)
+                        {
+                            // Copy first: Send() appends to st.msgs and may
+                            // reallocate the storage these refs point into.
+                            std::string txt = st.msgs[src].text;
+                            std::vector<chat::Attachment> ats = st.msgs[src].attachments;
+                            Submit(txt, ats);
+                        }
+                        dl->AddRectFilled(bmn, bmx, Fade(hot ? t.ElementHover : t.Element, a), 12.0f);
+                        dl->AddRect(bmn, bmx, Fade(LerpCol(t.Border, t.TextInactive, hot ? 0.5f : 0.0f), a), 12.0f);
+                        Text(dl, g_mono, 11.5f,
+                             ImVec2(floorf(bmn.x + (bw - TextW(g_mono, 11.5f, lbl)) * 0.5f), bmn.y + 5.0f),
+                             Fade(hot ? t.Text : t.TextInactive, a), lbl);
+                        h += 8.0f + bhh;
+                    }
+                }
             }
             else
             {
