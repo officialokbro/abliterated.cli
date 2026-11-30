@@ -4381,6 +4381,7 @@ void ui::SetFonts(ImFont* body, ImFont* mono, ImFont* monoTitle, ImFont* semibol
 void ui::SetBlur(ImTextureID tex, ImVec2) { g_blur = tex; }
 
 bool ui::Resizable() { return g_chatMode && g_expand >= 1.0f; }
+bool ui::InChat()    { return g_chatMode; }
 
 void ui::SetChatSize(float w, float h)
 {

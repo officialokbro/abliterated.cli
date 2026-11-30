@@ -738,6 +738,28 @@ static void AttentionTick()
     // there until someone clicks.
     if (perm)      title += "  -  needs you";
     else if (busy) title += "  -  working";
+    // Which chat, for the taskbar and alt-tab: two windows are told apart by
+    // their title, and the state in front of it reads first when the tail is
+    // cut off. A long first line is cut here rather than left to the taskbar,
+    // and never inside a utf-8 sequence.
+    if (ui::InChat())
+    {
+        std::string name = chat::SessionTitle();
+        if (name.size() > 48)
+        {
+            size_t cut = 48;
+            while (cut > 0 && ((unsigned char)name[cut] & 0xC0) == 0x80) cut--;
+            name.resize(cut);
+            // Back up to the last whole word, so the cut doesn't show half of
+            // one, then drop punctuation it leaves dangling.
+            size_t sp = name.find_last_of(' ');
+            if (sp != std::string::npos && sp > 24) name.resize(sp);
+            size_t keep = name.find_last_not_of(" .,;:-");
+            name.resize(keep == std::string::npos ? 0 : keep + 1);
+            name += "...";
+        }
+        if (!name.empty()) title += "  -  " + name;
+    }
     if (title != titled)
     {
         wchar_t w[96];

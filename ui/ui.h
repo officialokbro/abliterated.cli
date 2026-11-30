@@ -87,6 +87,10 @@ namespace ui
     // The open chat can be resized by its edges. While Resizable() the host
     // reports user resizes through SetChatSize(); the launcher stays fixed.
     bool Resizable();
+
+    // True once the chat is up (and stays true while it comes and goes), so
+    // the host can put the chat's name in the window title.
+    bool InChat();
     void SetChatSize(float w, float h);
     void MinChatSize(float* w, float* h);
 
