@@ -30,7 +30,7 @@ the jailbreak is embedded in the exe as three win32 resources (`assets/jb/*.md` 
 
 extraction is versioned: each part's first line is a marker (`<!-- jb:core v3 -->`) and an on-disk copy is only replaced when the shipped marker moves on, so your edits stick. dev builds with `assets/jb/` next to the exe use that copy directly, no extraction.
 
-native windows app, black and white, square, borderless, animated. built in c++ on dear imgui + d3d11 with a small widget layer on top (`velo`).
+native windows app, black and white, square, borderless, animated. the title bar is the app's own: drag it to move, double-click it (or the square button) to snap to the work area, and the buttons minimise, snap and close — a fourth, back, returns to the launcher. a snapped chat comes out of the snap when it goes back. built in c++ on dear imgui + d3d11 with a small widget layer on top (`velo`).
 
 ## supported
 
@@ -73,6 +73,7 @@ the transcript is the agent's transcript, not a transcript of its stdout: thinki
 | `up` | on an empty draft, brings back the prompt you just sent |
 | `esc` | stop the turn; clear a filter or close the find box first |
 | `ctrl+f` | filter the transcript |
+| `ctrl+k` | the command palette: commands and every session |
 | `ctrl+n` | new chat |
 | `ctrl+1` / `ctrl+2` | files / chats tab |
 | `ctrl+v` | attach the clipboard image |

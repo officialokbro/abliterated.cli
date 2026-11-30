@@ -339,6 +339,11 @@ static void SaveSettings()
 
 // ===================================================================== host callbacks
 static void HostMinimize() { ::ShowWindow(g_hwnd, SW_MINIMIZE); }
+static void HostToggleMaximize()
+{
+    ::ShowWindow(g_hwnd, ::IsZoomed(g_hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+}
+static bool HostIsMaximized() { return ::IsZoomed(g_hwnd) != FALSE; }
 static void HostClose()    { ::PostMessageW(g_hwnd, WM_CLOSE, 0, 0); }
 // UTF-8 in, wide out: the target can be a folder under a profile whose name
 // isn't ASCII (the jailbreak folder lives in %LOCALAPPDATA%).
@@ -550,12 +555,17 @@ static void RenderFrame()
     // re-read whenever the size is settled, so a drag moves it; while the size
     // is changing it stays put, so rounding can't walk the window sideways.
     {
+        // Back from a maximised chat: the launcher has one fixed size, so come
+        // out of the snap first and let the loop below size it.
+        if (::IsZoomed(g_hwnd) && !ui::Resizable()) ::ShowWindow(g_hwnd, SW_RESTORE);
         float tw = 0.0f, th = 0.0f;
         ui::WindowSize(&tw, &th);
         RECT rc; ::GetWindowRect(g_hwnd, &rc);
         int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
         int nw = (int)(tw * g_uiScale + 0.5f), nh = (int)(th * g_uiScale + 0.5f);   // the UI asks in 96-dpi units
-        if (g_sizing) {}                      // the user is dragging an edge; follow, don't fight
+        // While maximised Windows owns the size; WM_SIZE still resizes the
+        // swap chain, and a restore hands the old rect back to this loop.
+        if (g_sizing || ::IsZoomed(g_hwnd)) {} // the user is dragging an edge, or snapped
         else if (nw == cw && nh == ch)
         {
             g_anchorX = (rc.left + rc.right) * 0.5f;
@@ -705,6 +715,8 @@ static int Run()
     }
     ui::Host host;
     host.Minimize = HostMinimize;
+    host.ToggleMaximize = HostToggleMaximize;
+    host.IsMaximized = HostIsMaximized;
     host.Close = HostClose;
     host.OpenUrl = HostOpenUrl;
     host.PickFolder = HostPickFolder;

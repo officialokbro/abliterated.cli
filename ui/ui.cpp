@@ -708,19 +708,20 @@ std::string g_resumeNext;
         // Window buttons: square, full bar height. Close inverts to white. In the
         // chat a Back button joins them on the left.
         const float bw = 40.0f;
-        int count = g_chatMode ? 3 : 2;
+        bool zoomed = g_host.IsMaximized && g_host.IsMaximized();
+        int count = g_chatMode ? 4 : 3;
         g_barButtonsLeft = o.x + W - bw * count;
         g_barBottom = o.y + kBarH;
         for (int i = 0; i < count; i++)
         {
-            int kind = (count == 3) ? i : i + 1;       // 0 back, 1 minimise, 2 close
+            int kind = (count == 4) ? i : i + 1;       // 0 back, 1 minimise, 2 maximise, 3 close
             ImVec2 mn(o.x + W - bw * (count - i), o.y), mx(mn.x + bw, o.y + kBarH - 1.0f);
             char id[24]; snprintf(id, sizeof(id), "##bar%d", kind);
             float hot = 0.0f;
-            bool clicked = BarButton(id, mn, mx, kind == 2, a, &hot);
-            ImU32 ic = (kind == 2) ? LerpCol(t.TextInactive, t.AccentText, hot) : LerpCol(t.TextInactive, t.Text, hot);
+            bool clicked = BarButton(id, mn, mx, kind == 3, a, &hot);
+            ImU32 ic = (kind == 3) ? LerpCol(t.TextInactive, t.AccentText, hot) : LerpCol(t.TextInactive, t.Text, hot);
             ImVec2 c((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f);
-            if (kind == 2)
+            if (kind == 3)
             {
                 float r = 4.5f;
                 dl->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), Fade(ic, a), 1.2f);
@@ -731,6 +732,17 @@ std::string g_resumeNext;
             {
                 dl->AddLine(ImVec2(c.x - 5.0f, c.y + 0.5f), ImVec2(c.x + 5.0f, c.y + 0.5f), Fade(ic, a), 1.2f);
                 if (clicked && g_host.Minimize) g_host.Minimize();
+            }
+            else if (kind == 2)
+            {
+                // Restore draws as two overlapping frames, maximise as one.
+                if (zoomed)
+                {
+                    dl->AddRect(ImVec2(c.x - 4.5f, c.y - 3.0f), ImVec2(c.x + 2.5f, c.y + 4.5f), Fade(ic, a), 0.0f, 0, 1.1f);
+                    dl->AddRect(ImVec2(c.x - 1.5f, c.y - 5.0f), ImVec2(c.x + 5.5f, c.y + 2.5f), Fade(ic, a), 0.0f, 0, 1.1f);
+                }
+                else dl->AddRect(ImVec2(c.x - 4.5f, c.y - 4.5f), ImVec2(c.x + 4.5f, c.y + 4.5f), Fade(ic, a), 0.0f, 0, 1.1f);
+                if (clicked && g_host.ToggleMaximize) g_host.ToggleMaximize();
             }
             else
             {

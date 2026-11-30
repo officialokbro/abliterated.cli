@@ -19,6 +19,11 @@ namespace ui
     struct Host
     {
         void (*Minimize)() = nullptr;
+        // Snaps to the work area and back. The window is frameless, so these
+        // are the only maximise controls there are (plus a title-bar double
+        // click, which Windows itself turns into the same thing).
+        void (*ToggleMaximize)() = nullptr;
+        bool (*IsMaximized)() = nullptr;
         void (*Close)() = nullptr;
         void (*OpenUrl)(const char* url) = nullptr;
         // Folder picker; writes a UTF-8 path and returns true if one was chosen.
