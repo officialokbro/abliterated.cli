@@ -105,7 +105,7 @@ no vcpkg, no cmake. dear imgui ships in-tree under `backend/imgui/`.
 
 ## run
 
-`abliterated.exe`. pick a folder, pick a tool, pick a model, hit the star.
+`abliterated.exe`. pick a folder, pick a tool, pick a model, hit the star. the window opens where you left it, and the chat keeps its size.
 
 the agent binaries aren't bundled — install them yourself:
 

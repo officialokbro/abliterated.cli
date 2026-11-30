@@ -48,6 +48,10 @@ namespace ui
         // bypass once it started in it.
         int  claudePerm = 2;
         int  chatW = 0, chatH = 0;    // the chat's size, once the user has resized it
+        // Where the window was, in screen pixels, so it opens where it was
+        // left. winPos says whether there is a position to trust yet.
+        int  winX = 0, winY = 0;
+        bool winPos = false;
         // Effort chosen per model, keyed "<agent>|<model id>" (e.g.
         // "opencode|opencode/big-pickle"), re-applied whenever that model is picked.
         std::vector<std::pair<std::string, std::string>> efforts;

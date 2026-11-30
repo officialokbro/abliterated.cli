@@ -277,6 +277,9 @@ static void LoadSettings()
         else if (sscanf_s(line, "skipPrompt=%d", &v) == 1) s.skipPrompt = v != 0;
         else if (sscanf_s(line, "chatW=%d", &v) == 1) s.chatW = v;
         else if (sscanf_s(line, "chatH=%d", &v) == 1) s.chatH = v;
+        else if (sscanf_s(line, "winPos=%d", &v) == 1) s.winPos = v != 0;
+        else if (sscanf_s(line, "winX=%d", &v) == 1) s.winX = v;
+        else if (sscanf_s(line, "winY=%d", &v) == 1) s.winY = v;
         else if (strncmp(line, "effort:", 7) == 0)
         {
             // effort:<agent>|<model>=<value>; model ids never contain '='.
@@ -301,9 +304,9 @@ static std::string SettingsText()
     const ui::Settings& s = ui::GetSettings();
     char head[1600];
     snprintf(head, sizeof(head),
-             "tool=%d\nopencodeModel=%s\nplanMode=%d\nskipPrompt=%d\nclaudeModel=%d\nclaudeModelId=%s\nclaudePerm=%d\nchatW=%d\nchatH=%d\nfolder=%s\n",
+             "tool=%d\nopencodeModel=%s\nplanMode=%d\nskipPrompt=%d\nclaudeModel=%d\nclaudeModelId=%s\nclaudePerm=%d\nchatW=%d\nchatH=%d\nwinPos=%d\nwinX=%d\nwinY=%d\nfolder=%s\n",
              s.tool, s.opencodeModel, s.planMode ? 1 : 0, s.skipPrompt ? 1 : 0, s.claudeModel,
-             s.claudeModelId, s.claudePerm, s.chatW, s.chatH, s.folder);
+             s.claudeModelId, s.claudePerm, s.chatW, s.chatH, s.winPos ? 1 : 0, s.winX, s.winY, s.folder);
     std::string out = head;
     for (const auto& e : s.efforts)
     {
@@ -335,6 +338,17 @@ static void SaveSettings()
     fclose(f);
     if (!ok || !::MoveFileExW(tmp.c_str(), path, MOVEFILE_REPLACE_EXISTING))
         ::DeleteFileW(tmp.c_str());
+}
+
+// The spot to come back to. A snapped window would save the work area and a
+// minimised one the tray, so only a normal window is worth remembering.
+static void RememberWindowPos()
+{
+    if (!g_hwnd || ::IsZoomed(g_hwnd) || ::IsIconic(g_hwnd)) return;
+    RECT r; ::GetWindowRect(g_hwnd, &r);
+    ui::Settings& s = ui::GetSettings();
+    if (s.winPos && s.winX == (int)r.left && s.winY == (int)r.top) return;
+    s.winX = (int)r.left; s.winY = (int)r.top; s.winPos = true;
 }
 
 // ===================================================================== host callbacks
@@ -661,11 +675,33 @@ static int Run()
         if (s >= 0.5f && s <= 4.0f) g_uiScale = s;
     }
 
+    // Settings first: the window opens where it was left, and the folder the
+    // launcher shows comes from here too.
+    LoadSettings();
+
     RECT wa;
     ::SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     const int ww = (int)(kW * g_uiScale + 0.5f), wh = (int)(kH * g_uiScale + 0.5f);
     int x = wa.left + ((wa.right - wa.left) - ww) / 2;
     int y = wa.top + ((wa.bottom - wa.top) - wh) / 2;
+    {
+        // The last spot, pulled back onto whichever monitor it was on (that
+        // screen may be gone, or the layout may have changed under it).
+        const ui::Settings& s = ui::GetSettings();
+        if (s.winPos)
+        {
+            MONITORINFO mi = { sizeof(mi) };
+            POINT pt = { s.winX, s.winY };
+            ::GetMonitorInfoW(::MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mi);
+            x = s.winX; y = s.winY;
+            if (x + ww > mi.rcWork.right)  x = mi.rcWork.right - ww;
+            if (y + wh > mi.rcWork.bottom) y = mi.rcWork.bottom - wh;
+            if (x < mi.rcWork.left) x = mi.rcWork.left;
+            if (y < mi.rcWork.top)  y = mi.rcWork.top;
+        }
+    }
+    g_anchorX = (float)x + ww * 0.5f;
+    g_anchorY = (float)y + wh * 0.5f;
 
     g_hwnd = ::CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED, wc.lpszClassName, L"abliterated.cli",
                                WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
@@ -706,7 +742,6 @@ static int Run()
     velo::Apply(velo::Preset::Mono);
     velo::ApplyToImGuiStyle();
 
-    LoadSettings();
     if (!ui::GetSettings().folder[0])
     {
         wchar_t home[MAX_PATH] = {};
@@ -750,6 +785,7 @@ static int Run()
 
         // Persist while running, not only on the way out. SaveSettings() is a
         // no-op until the text changes, so this is a memcmp most of the time.
+        RememberWindowPos();
         if ((frame % 20) == 0) SaveSettings();
 
         frame++;
@@ -765,6 +801,7 @@ static int Run()
         ::Sleep(20);
     }
 
+    RememberWindowPos();
     SaveSettings();
     if (one) ::CloseHandle(one);
     ImGui_ImplDX11_Shutdown();
