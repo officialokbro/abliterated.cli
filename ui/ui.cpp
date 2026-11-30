@@ -179,6 +179,7 @@ namespace
     // The file tree's filter. When it holds anything the tree is replaced by a
     // flat list of paths that match, searched from the disk once per edit.
     char     g_fileQuery[64] = "";
+    char     g_chatQuery[64] = "";
     std::string g_fileQueryRun;                                   // query g_fileHits was built for
     std::vector<std::pair<std::string, std::wstring>> g_fileHits;  // relative, absolute
     // The same search, for the composer's @-mention list, kept apart so the
@@ -2566,6 +2567,50 @@ namespace
         }
     }
 
+    // One-line text filter: a rounded field with a hint, an x once it holds
+    // anything, and escape to clear it. Returns true when enter was pressed,
+    // which the caller reads as "take the first row".
+    bool FilterBox(ImDrawList* dl, const char* id, const char* hint, char* buf, size_t cap,
+                   ImVec2 topLeft, float rightX, float a)
+    {
+        const Theme& t = theme();
+        ImVec2 fmn = topLeft, fmx(rightX, topLeft.y + 26.0f);
+        dl->AddRectFilled(fmn, fmx, Fade(t.Element, a), 6.0f);
+        dl->AddRect(fmn, fmx, Fade(t.Border, a), 6.0f);
+        ImGui::SetCursorScreenPos(ImVec2(fmn.x + 9.0f, fmn.y + 5.0f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Fade(t.Text, a)));
+        ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImGui::ColorConvertU32ToFloat4(Fade(t.TextInactive, a * 0.85f)));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        ImGui::PushFont(g_body, 12.5f);
+        ImGui::SetNextItemWidth(fmx.x - fmn.x - (buf[0] ? 36.0f : 18.0f));
+        bool enter = ImGui::InputTextWithHint(id, hint, buf, cap, ImGuiInputTextFlags_EnterReturnsTrue);
+        bool active = ImGui::IsItemActive();
+        ImGui::PopFont();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(3);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape) &&
+            (active || (buf[0] && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))))
+        {
+            buf[0] = 0;
+            g_escTaken = true;
+        }
+        // A clear button, so the filter can be dropped without hunting for
+        // the field again after clicking through a row.
+        if (buf[0])
+        {
+            ImGui::SetCursorScreenPos(ImVec2(fmx.x - 26.0f, fmn.y + 4.0f));
+            ImGui::InvisibleButton("##fclear", ImVec2(20.0f, fmx.y - fmn.y - 8.0f));
+            float k = ImGui::IsItemHovered() ? 1.0f : 0.0f;
+            ImVec2 c(fmx.x - 16.0f, (fmn.y + fmx.y) * 0.5f);
+            ImU32 xc = Fade(LerpCol(t.TextInactive, t.Text, k), a);
+            dl->AddLine(ImVec2(c.x - 3.0f, c.y - 3.0f), ImVec2(c.x + 3.0f, c.y + 3.0f), xc, 1.2f);
+            dl->AddLine(ImVec2(c.x + 3.0f, c.y - 3.0f), ImVec2(c.x - 3.0f, c.y + 3.0f), xc, 1.2f);
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) buf[0] = 0;
+        }
+        return enter;
+    }
     // Inserts "@relative" into the composer, with a space if the draft needs one.
     void Mention(const std::string& rel)
     {
@@ -2647,42 +2692,9 @@ namespace
         // Filter: a line under the header. It narrows the tree to the paths
         // that match, searched from disk, so folders that were never opened
         // still turn up.
-        ImVec2 fmn(mn.x + 8.0f, mn.y + 31.0f), fmx(mx.x - 8.0f, mn.y + 57.0f);
-        dl->AddRectFilled(fmn, fmx, Fade(t.Element, a), 6.0f);
-        dl->AddRect(fmn, fmx, Fade(t.Border, a), 6.0f);
-        ImGui::SetCursorScreenPos(ImVec2(fmn.x + 9.0f, fmn.y + 5.0f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Fade(t.Text, a)));
-        ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImGui::ColorConvertU32ToFloat4(Fade(t.TextInactive, a * 0.85f)));
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 2.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        ImGui::PushFont(g_body, 12.5f);
-        ImGui::SetNextItemWidth(fmx.x - fmn.x - (g_fileQuery[0] ? 36.0f : 18.0f));
-        bool picked = ImGui::InputTextWithHint("##filefilter", "filter files", g_fileQuery, sizeof(g_fileQuery),
-                                               ImGuiInputTextFlags_EnterReturnsTrue);
-        bool fac = ImGui::IsItemActive();
-        ImGui::PopFont();
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(3);
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape) &&
-            (fac || (g_fileQuery[0] && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))))
-        {
-            g_fileQuery[0] = 0;
-            g_escTaken = true;
-        }
-        // A clear button, so the filter can be dropped without hunting for
-        // the field again after clicking through to a file.
-        if (g_fileQuery[0])
-        {
-            ImGui::SetCursorScreenPos(ImVec2(fmx.x - 26.0f, fmn.y + 4.0f));
-            ImGui::InvisibleButton("##fclear", ImVec2(20.0f, fmx.y - fmn.y - 8.0f));
-            float k = ImGui::IsItemHovered() ? 1.0f : 0.0f;
-            ImVec2 c(fmx.x - 16.0f, (fmn.y + fmx.y) * 0.5f);
-            ImU32 xc = Fade(LerpCol(t.TextInactive, t.Text, k), a);
-            dl->AddLine(ImVec2(c.x - 3.0f, c.y - 3.0f), ImVec2(c.x + 3.0f, c.y + 3.0f), xc, 1.2f);
-            dl->AddLine(ImVec2(c.x + 3.0f, c.y - 3.0f), ImVec2(c.x - 3.0f, c.y + 3.0f), xc, 1.2f);
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) g_fileQuery[0] = 0;
-        }
+        float fmTop = mn.y + 31.0f;
+        bool picked = FilterBox(dl, "##filefilter", "filter files", g_fileQuery, sizeof(g_fileQuery),
+                               ImVec2(mn.x + 8.0f, fmTop), mx.x - 8.0f, a);
 
         if (g_fileQueryRun != g_fileQuery)
         {
@@ -2692,7 +2704,7 @@ namespace
         }
         if (picked && !g_fileHits.empty()) { Mention(g_fileHits[0].first); g_fileQuery[0] = 0; }
 
-        BeginScroll("##files", ImVec2(mn.x, fmx.y + 8.0f), mx);
+        BeginScroll("##files", ImVec2(mn.x, fmTop + 34.0f), mx);
         float w = ImGui::GetContentRegionAvail().x;
         ImDrawList* cdl = ImGui::GetWindowDrawList();
         if (g_fileQuery[0])
@@ -2750,7 +2762,12 @@ namespace
                        Glyph::Plus, false, 13.0f))
             StartChat();
 
-        BeginScroll("##chats", ImVec2(mn.x, mn.y + 52.0f), mx);
+        // The same filter line as the file tree, so the two tabs behave alike.
+        bool chatPick = FilterBox(dl, "##chatfilter", "filter chats", g_chatQuery, sizeof(g_chatQuery),
+                                  ImVec2(mn.x + 8.0f, mn.y + 48.0f), mx.x - 8.0f, a);
+        (void)chatPick;
+
+        BeginScroll("##chats", ImVec2(mn.x, mn.y + 82.0f), mx);
         ImDrawList* cdl = ImGui::GetWindowDrawList();
         float w = ImGui::GetContentRegionAvail().x;
         if (st.history.empty())
@@ -2768,13 +2785,16 @@ namespace
         bool openUnused = true;
         for (const auto& m : st.msgs) if (m.role == chat::Message::User) { openUnused = false; break; }
 
+        int shownChats = 0;
         for (size_t i = 0; i < st.history.size(); i++)
         {
             const chat::SessionInfo& h = st.history[i];
             if (openUnused && !IsClaude() && h.id == st.sessionId) continue;
+            if (g_chatQuery[0] && !HasNoCase(h.title, g_chatQuery)) continue;
+            shownChats++;
 
             int bk = BucketOf(h.sortKey, today);
-            if (bk != lastBucket)
+            if (!g_chatQuery[0] && bk != lastBucket)
             {
                 // Bucket header: a thin uppercase label with a hairline under it.
                 ImVec2 hp = ImGui::GetCursorScreenPos();
@@ -2900,6 +2920,9 @@ namespace
 
             if (rowClicked && !cur) { StartChat(h.id); break; }
         }
+
+        if (g_chatQuery[0] && shownChats == 0 && !st.history.empty())
+            Text(cdl, g_mono, 11.5f, ImVec2(mn.x + 14.0f, mn.y + 92.0f), Fade(t.TextInactive, a), "no match");
 
         // After the loop: deleting erases from st.history, which is being
         // iterated above. The row is dropped at once; an ACP agent's list is
