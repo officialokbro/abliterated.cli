@@ -3,10 +3,14 @@
 //
 //   Claude    `claude -p --output-format stream-json --verbose
 //              --include-partial-messages --permission-prompt-tool stdio
-//              --input-format stream-json --model m [--permission-mode p] [--resume id]`
+//              --permission-mode p --input-format stream-json --model m
+//              [--append-system-prompt-file f] [--resume id]`
 //             Claude Code's SDK protocol (stream-json + control requests).
 //             The initialize reply carries the slash commands; set_model and
-//             set_permission_mode switch live. Checked against Claude Code 2.1.310.
+//             set_permission_mode switch live. Checked against Claude Code 2.1.321.
+//             The launcher's "Skip all" swaps the prompt tool for
+//             --dangerously-skip-permissions; the CLI cannot leave bypass
+//             afterwards, which is why that one is settled at launch.
 //
 //   ACP       `opencode acp` / `omp acp` — Agent Client Protocol: JSON-RPC 2.0,
 //             one object per line on stdio. initialize -> session/new (or

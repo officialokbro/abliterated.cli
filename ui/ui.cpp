@@ -97,6 +97,10 @@ namespace
     const float kHeaderH = 52.0f;       // chat header: title, context meter, status
     const ImVec2 kLauncherSize(560.0f, 404.0f);
     const ImVec2 kChatMin(900.0f, 560.0f);
+    // Claude's launch-time permission policies, in dropdown order. The third is
+    // the CLI's own bypass and can't be undone in a running session.
+    const char* kClaudePermModes[] = { "default", "acceptEdits", "bypassPermissions" };
+    const char* kClaudePermNames[] = { "Ask permission", "Auto-accept edits", "Skip all" };
     ImVec2 g_chatSize(1240.0f, 800.0f); // the user can resize the chat; persisted
 
     // Caption hit-test, recomputed each frame.
@@ -333,7 +337,7 @@ namespace
         {
             const auto& cm = chat::ClaudeModels();
             opt.model = cm[(size_t)VMax(0, VMin(g_set.claudeModel, (int)cm.size() - 1))].value;
-            opt.mode = g_set.acceptEdits ? "acceptEdits" : "default";
+            opt.mode = kClaudePermModes[VMax(0, VMin(g_set.claudePerm, 2))];
         }
         else if (opt.backend == chat::Backend::OpenCode)
         {
@@ -376,7 +380,8 @@ namespace
     {
         chat::SetMode(value);
         chat::Backend b = chat::Get().backend;
-        if (b == chat::Backend::Claude) g_set.acceptEdits = (value == "acceptEdits");
+        if (b == chat::Backend::Claude && value != "bypassPermissions")
+            g_set.claudePerm = (value == "acceptEdits") ? 1 : 0;
         else if (b == chat::Backend::OpenCode) g_set.planMode = (value == "plan");
     }
 
@@ -753,8 +758,8 @@ namespace
             ImGui::EndChild();
             ImGui::SameLine(0.0f, 12.0f);
             ImGui::BeginChild("##ae", ImVec2(half, 30.0f), 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
-            ImGui::SetCursorPosY(5.0f);
-            Checkbox("Auto-accept edits", &g_set.acceptEdits);
+            int perm = VMax(0, VMin(g_set.claudePerm, 2));
+            if (Dropdown("##claudeperm", &perm, kClaudePermNames, 3)) g_set.claudePerm = perm;
             ImGui::EndChild();
             EndPage();
         }

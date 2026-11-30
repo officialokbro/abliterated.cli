@@ -1480,7 +1480,18 @@ namespace chat
         if (opt.backend == Backend::Claude)
         {
             args += L" -p --output-format stream-json --verbose --include-partial-messages";
-            args += L" --dangerously-skip-permissions --effort max";
+            // "Skip all" is the CLI's own bypass. Every other policy hands each
+            // tool call back to this process as a can_use_tool request, which is
+            // what the permission cards answer — that's the SDK's stdio prompt
+            // tool, and it has to be chosen at launch, not switched later.
+            if (mode == "bypassPermissions")
+                args += L" --dangerously-skip-permissions";
+            else
+            {
+                args += L" --permission-prompt-tool stdio";
+                if (!mode.empty()) args += L" --permission-mode " + W(mode);
+            }
+            args += L" --effort max";
             if (haveJb) args += L" --append-system-prompt-file \"" + jb.combined + L"\"";
             if (!model.empty()) args += L" --model " + W(model);
             if (!resume.empty()) args += L" --resume " + W(resume);

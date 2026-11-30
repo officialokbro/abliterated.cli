@@ -34,7 +34,10 @@ namespace ui
         bool skipPrompt = false;      // "don't ask again" on the star / follow prompt
         char folder[520] = "";        // working folder for either tool (UTF-8)
         int  claudeModel = 0;         // index into chat::ClaudeModels()
-        bool acceptEdits = false;     // --permission-mode acceptEdits
+        // Claude's permission policy: 0 ask, 1 auto-accept edits, 2 skip
+        // everything. A launch flag, not a live switch — the CLI can't leave
+        // bypass once it started in it.
+        int  claudePerm = 2;
         int  chatW = 0, chatH = 0;    // the chat's size, once the user has resized it
         // Effort chosen per model, keyed "<agent>|<model id>" (e.g.
         // "opencode|opencode/big-pickle"), re-applied whenever that model is picked.

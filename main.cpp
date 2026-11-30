@@ -267,7 +267,11 @@ static void LoadSettings()
         else if (strncmp(line, "opencodeModel=", 14) == 0) snprintf(s.opencodeModel, sizeof(s.opencodeModel), "%s", line + 14);
         else if (sscanf_s(line, "planMode=%d", &v) == 1) s.planMode = v != 0;
         else if (sscanf_s(line, "claudeModel=%d", &v) == 1) s.claudeModel = v;
-        else if (sscanf_s(line, "acceptEdits=%d", &v) == 1) s.acceptEdits = v != 0;
+        // acceptEdits= (the old flag) is deliberately not read: every build
+        // before this one passed --dangerously-skip-permissions whatever it said,
+        // and "skip all" is what the struct defaults to, so an upgrade keeps the
+        // behaviour the user actually had.
+        else if (sscanf_s(line, "claudePerm=%d", &v) == 1) s.claudePerm = v;
         else if (sscanf_s(line, "skipPrompt=%d", &v) == 1) s.skipPrompt = v != 0;
         else if (sscanf_s(line, "chatW=%d", &v) == 1) s.chatW = v;
         else if (sscanf_s(line, "chatH=%d", &v) == 1) s.chatH = v;
@@ -287,9 +291,9 @@ static std::string SettingsText()
     const ui::Settings& s = ui::GetSettings();
     char head[1600];
     snprintf(head, sizeof(head),
-             "tool=%d\nopencodeModel=%s\nplanMode=%d\nskipPrompt=%d\nclaudeModel=%d\nacceptEdits=%d\nchatW=%d\nchatH=%d\nfolder=%s\n",
+             "tool=%d\nopencodeModel=%s\nplanMode=%d\nskipPrompt=%d\nclaudeModel=%d\nclaudePerm=%d\nchatW=%d\nchatH=%d\nfolder=%s\n",
              s.tool, s.opencodeModel, s.planMode ? 1 : 0, s.skipPrompt ? 1 : 0, s.claudeModel,
-             s.acceptEdits ? 1 : 0, s.chatW, s.chatH, s.folder);
+             s.claudePerm, s.chatW, s.chatH, s.folder);
     std::string out = head;
     for (const auto& e : s.efforts)
     {
