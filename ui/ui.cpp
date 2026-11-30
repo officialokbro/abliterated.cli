@@ -285,49 +285,117 @@ std::string g_resumeNext;
         return false;
     }
 
-    // A wrapped paragraph whose links are live: underline them, open them on
-    // click. Only lines that hold a link come through here — ImGui's own
-    // wrapping also breaks over-long words, and a second copy of that is not
-    // worth the difference.
-    float LinkParagraph(ImDrawList* dl, ImFont* f, float size, ImVec2 p, float wrapW, ImU32 col, float a,
+    // A word of a rich run, split where the style changes so "a**b**c" can draw
+    // its middle in the semibold cut.
+    struct RichRun { std::string text; int style; };   // 0 plain, 1 bold, 2 code
+    struct RichWord { std::vector<RichRun> runs; std::string plain; };
+
+    void ParseRich(const std::string& s, std::vector<RichWord>& out)
+    {
+        RichWord w;
+        // bold and code nest (**`x`** is code drawn in the chip), so they are
+        // counted rather than a single style that the other one overwrites.
+        int boldOn = 0, codeOn = 0;
+        for (size_t i = 0; i < s.size(); )
+        {
+            char c = s[i];
+            if (c == '*' && i + 1 < s.size() && s[i + 1] == '*')
+            {
+                boldOn = !boldOn;
+                i += 2;
+                continue;
+            }
+            if (c == '`') { codeOn = !codeOn; i++; continue; }
+            if (c == ' ' || c == '\t')
+            {
+                if (!w.runs.empty())
+                {
+                    for (const RichRun& r : w.runs) w.plain += r.text;
+                    out.push_back(w);
+                    w = RichWord();
+                }
+                i++;
+                continue;
+            }
+            int style = codeOn ? 2 : (boldOn ? 1 : 0);
+            if (w.runs.empty() || w.runs.back().style != style) w.runs.push_back(RichRun{ std::string(), style });
+            w.runs.back().text += c;
+            i++;
+        }
+        if (!w.runs.empty())
+        {
+            for (const RichRun& r : w.runs) w.plain += r.text;
+            out.push_back(w);
+        }
+    }
+
+    // A wrapped paragraph with the inline styling the model actually writes:
+    // **bold** in the semibold cut, `code` in mono on a chip, and live links
+    // underlined and opened on click. Only lines that carry one of those come
+    // through here — ImGui's own wrapping also breaks over-long words, and a
+    // second copy of that is not worth the difference.
+    float RichParagraph(ImDrawList* dl, ImFont* f, float size, ImVec2 p, float wrapW, ImU32 col, float a,
                         const std::string& s)
     {
         const Theme& t = theme();
         float lineH = f->CalcTextSizeA(size, FLT_MAX, 0.0f, "Ag").y;
         float spaceW = TextW(f, size, " ");
+        float codeSize = size * 0.94f;
+        ImFont* bold = g_semi ? g_semi : f;
         ImVec2 mouse = ImGui::GetIO().MousePos;
+
+        std::vector<RichWord> words;
+        ParseRich(s, words);
+
+        auto runFont = [&](int style) { return style == 1 ? bold : style == 2 ? g_mono : f; };
+        auto runSize = [&](int style) { return style == 2 ? codeSize : size; };
+
         float x = 0.0f, y = 0.0f;
-        size_t i = 0;
-        for (;;)
+        for (const RichWord& w : words)
         {
-            size_t j = s.find(' ', i);
-            bool last = (j == std::string::npos);
-            if (last) j = s.size();
-            std::string w = s.substr(i, j - i);
-            if (!w.empty())
+            float ww = 0.0f;
+            for (const RichRun& r : w.runs) ww += TextW(runFont(r.style), runSize(r.style), r.text.c_str());
+            if (x > 0.0f && x + ww > wrapW) { x = 0.0f; y += lineH; }
+
+            std::string url;
+            bool link = w.runs.size() == 1 && w.runs[0].style == 0 && UrlAt(w.plain, url);
+
+            float cx = x;
+            for (const RichRun& r : w.runs)
             {
-                float ww = TextW(f, size, w.c_str());
-                if (x > 0.0f && x + ww > wrapW) { x = 0.0f; y += lineH; }
-                std::string url;
-                bool link = UrlAt(w, url);
-                Text(dl, f, size, ImVec2(p.x + x, p.y + y), link ? Fade(t.Text, a) : col, w.c_str());
-                if (link)
+                ImFont* rf = runFont(r.style);
+                float rs = runSize(r.style);
+                float rw = TextW(rf, rs, r.text.c_str());
+                if (r.style == 2)
                 {
-                    bool hov = mouse.x >= p.x + x && mouse.x <= p.x + x + ww &&
-                               mouse.y >= p.y + y && mouse.y <= p.y + y + lineH;
-                    dl->AddLine(ImVec2(p.x + x, p.y + y + lineH - 1.5f),
-                                ImVec2(p.x + x + ww, p.y + y + lineH - 1.5f),
-                                Fade(t.Text, a * (hov ? 0.9f : 0.4f)), 1.0f);
-                    if (hov)
-                    {
-                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && g_host.OpenUrl) g_host.OpenUrl(url.c_str());
-                    }
+                    dl->AddRectFilled(ImVec2(p.x + cx - 2.0f, p.y + y + 2.0f),
+                                      ImVec2(p.x + cx + rw + 2.0f, p.y + y + lineH - 2.5f),
+                                      Fade(t.ElementHover, a * 0.9f), 3.0f);
+                    Text(dl, rf, rs, ImVec2(p.x + cx, p.y + y + (size - codeSize) * 0.5f), Fade(t.Text, a), r.text.c_str());
                 }
-                x += ww + spaceW;
+                else
+                {
+                    ImU32 rc = (r.style == 1 || link) ? Fade(t.Text, a) : col;
+                    Text(dl, rf, rs, ImVec2(p.x + cx, p.y + y), rc, r.text.c_str());
+                }
+                cx += rw;
             }
-            if (last) break;
-            i = j + 1;
+
+            if (link)
+            {
+                bool hov = mouse.x >= p.x + x && mouse.x <= p.x + x + ww &&
+                           mouse.y >= p.y + y && mouse.y <= p.y + y + lineH;
+
+                dl->AddLine(ImVec2(p.x + x, p.y + y + lineH - 1.5f),
+                            ImVec2(p.x + x + ww, p.y + y + lineH - 1.5f),
+                            Fade(t.Text, a * (hov ? 0.9f : 0.4f)), 1.0f);
+                if (hov)
+                {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && g_host.OpenUrl) g_host.OpenUrl(url.c_str());
+                }
+            }
+            x += ww + spaceW;
         }
         return y + lineH;
     }
@@ -993,7 +1061,7 @@ std::string g_resumeNext;
     }
 
     // Markdown-lite: headings, bullets, quotes and fenced code blocks. Inline
-    // markers (**bold**, `code`) are stripped rather than styled.
+    // **bold** and `code` are styled by RichParagraph.
     std::string CleanInline(const std::string& s)
     {
         std::string o;
@@ -1112,11 +1180,12 @@ std::string g_resumeNext;
                 }
             }
 
-            std::string clean = CleanInline(body);
+            bool rich = body.find('`') != std::string::npos || body.find("**") != std::string::npos ||
+                        HasUrl(body);
             ImVec2 lp(p.x + indent, y);
             float lw = w - indent;
-            float h = HasUrl(clean) ? LinkParagraph(dl, f, sz, lp, lw, col, a, clean)
-                                    : Wrapped(dl, f, sz, lp, lw, col, clean.c_str());
+            float h = rich ? RichParagraph(dl, f, sz, lp, lw, col, a, body)
+                           : Wrapped(dl, f, sz, lp, lw, col, CleanInline(body).c_str());
             if (indent == 14.0f) dl->AddRectFilled(ImVec2(p.x + 2.0f, y), ImVec2(p.x + 4.0f, y + h), Fade(t.Border, a));
             y += h + lineGap;
             first = false;
