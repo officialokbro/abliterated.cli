@@ -2802,7 +2802,9 @@ std::string g_resumeNext;
         if (g_input.empty())
         {
             char hint[128];
-            snprintf(hint, sizeof(hint), "Ask %s anything.   @ a file from the sidebar, / for commands", AgentName());
+            // Same rule as the empty chat: an empty folder has no file to @.
+            if (g_root.kids.empty()) snprintf(hint, sizeof(hint), "Ask %s anything.   / for commands", AgentName());
+            else snprintf(hint, sizeof(hint), "Ask %s anything.   @ a file from the sidebar, / for commands", AgentName());
             std::string shown = Ellipsize(g_body, 14.5f, canType ? hint : "session ended - restart to keep going", bmx.x - bmn.x - 28.0f);
             Text(dl, g_body, 14.5f, ImVec2(bmn.x + 15.0f, bmn.y + 13.0f + chipRowH), Fade(t.TextInactive, a * 0.8f), shown.c_str());
         }
@@ -4193,7 +4195,11 @@ std::string g_resumeNext;
             snprintf(head, sizeof(head), "%s is ready", AgentName());
             float hw = TextW(g_semi, 20.0f, head);
             Text(dl, g_semi, 20.0f, ImVec2(floorf(x0 + (mw - hw) * 0.5f), my - 24.0f), Fade(t.Text, a), head);
-            const char* sub = "Ask about this folder. Click a file in the sidebar to mention it, or type / for commands.";
+            // Nothing in the folder means nothing to click: telling someone to
+            // click a file the sidebar calls an empty folder reads as a bug.
+            const char* sub = g_root.kids.empty()
+                ? "Ask about this folder, or type / for commands."
+                : "Ask about this folder. Click a file in the sidebar to mention it, or type / for commands.";
             float sw = TextW(g_body, 13.5f, sub);
             Text(dl, g_body, 13.5f, ImVec2(floorf(x0 + (mw - sw) * 0.5f), my + 6.0f), Fade(t.TextInactive, a), sub);
 

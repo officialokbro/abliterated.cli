@@ -118,11 +118,11 @@ no vcpkg, no cmake. dear imgui ships in-tree under `backend/imgui/`.
 powershell -ExecutionPolicy Bypass -File tools/smoke.ps1
 ```
 
-no api key, no npm install, and nothing is written outside `tools/out`. the stubs also answer `edit ...` with a tool call and a permission request, `fail ...` with a 403, and `slow ...` with a long turn, so the permission card, the error path and the queue can be driven by hand the same way.
+no api key, no npm install, and nothing is written outside `tools/out`. the stubs also answer `edit ...` with a tool call and a permission request, `fail ...` with a 403, `slow ...` with a long turn and `long ...` with a 222-character url in the prose, so the permission card, the error path and the queue can be driven by hand the same way.
 
 ## package
 
-`tools/package.ps1` folds the build and the assets into `dist/abliterated-<version>.zip`, taking the version from `kVersion` in `ui/ui.cpp` unless `-Version` is given. the archive holds the exe, `assets/` and this readme: unpacked anywhere, the exe reads its fonts and the jailbreak out of the folder beside it and writes nothing but `%APPDATA%\abliterated.cli`.
+`tools/package.ps1` folds the build and the assets into `dist/abliterated-<version>.zip`, taking the version from `kVersion` in `ui/ui.cpp` unless `-Version` is given. the archive holds the exe, `assets/`, `docs/` and this readme: unpacked anywhere, the exe reads its fonts and the jailbreak out of the folder beside it and writes nothing but `%APPDATA%\abliterated.cli`.
 
 ```
 powershell -ExecutionPolicy Bypass -File tools/package.ps1
