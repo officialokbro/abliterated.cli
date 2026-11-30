@@ -3774,12 +3774,21 @@ std::string g_resumeNext;
 
         // Right side, laid out from the edge inward.
         float rx = mn.x + w - kPad;
-        const char* state = !st.running ? "ended" : !st.ready ? "starting" : st.busy ? "working" : "ready";
+        // A tool waiting on an answer outranks the turn state, and says what
+        // the taskbar title says: sitting in "working" is technically true and
+        // tells nobody that the turn is stuck until they click.
+        bool needsYou = false;
+        for (const auto& m : st.msgs)
+        {
+            for (const auto& b : m.blocks) if (b.perm == chat::Perm::Pending) { needsYou = true; break; }
+            if (needsYou) break;
+        }
+        const char* state = needsYou ? "needs you" : !st.running ? "ended" : !st.ready ? "starting" : st.busy ? "working" : "ready";
         float sw = TextW(g_mono, 11.5f, state);
-        Text(dl, g_mono, 11.5f, ImVec2(rx - sw, cy - 7.0f), Fade(st.busy ? t.Text : t.TextInactive, a), state);
+        Text(dl, g_mono, 11.5f, ImVec2(rx - sw, cy - 7.0f), Fade(needsYou ? t.Risky : st.busy ? t.Text : t.TextInactive, a), state);
         rx -= sw + 10.0f;
-        float k = st.busy ? 0.4f + 0.6f * (0.5f + 0.5f * sinf((float)ImGui::GetTime() * 5.0f)) : 1.0f;
-        ImU32 dot = !st.running ? t.Risky : st.ready ? t.Text : t.TextInactive;
+        float k = (st.busy || needsYou) ? 0.4f + 0.6f * (0.5f + 0.5f * sinf((float)ImGui::GetTime() * 5.0f)) : 1.0f;
+        ImU32 dot = needsYou ? t.Risky : !st.running ? t.Risky : st.ready ? t.Text : t.TextInactive;
         dl->AddRectFilled(ImVec2(rx - 6.0f, cy - 3.0f), ImVec2(rx, cy + 3.0f), Fade(dot, a * k));
         rx -= 6.0f + 20.0f;
 
