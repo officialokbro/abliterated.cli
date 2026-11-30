@@ -44,6 +44,31 @@ attach images with **Ctrl+V** (clipboard, including Snipping Tool) or by **dragg
 
 images are re-encoded only when they have to be: the long side is capped at 1568 px and the payload at 4 MB (png, or jpeg when a png is still over), which is what the providers actually accept. the chip shows what goes up (`1568x1045 · 163 KB`). anything under both caps is passed through byte for byte. prompts have no length cap — paste a whole log if you want.
 
+## the chat
+
+the transcript is the agent's transcript, not a transcript of its stdout: thinking folds into one dim line you can open, tool calls become cards with the file, the diff, the output and the permission prompt inside them, and a file edit is drawn as a line diff with the changed words lit up.
+
+- **tool cards** — collapsed by one click, with the summary on the header. an edit shows a diff, a write shows additions, a command shows its output. what got cut off says `n more lines` in the corner instead of stopping mid-sentence.
+- **permissions** — a tool that wants to do something asks inside its own card (`allow` / `deny`, plus whatever options the agent offers). the window title says `needs you` while one is waiting, and the taskbar button flashes if the window is in the background.
+- **copy** — the `copy` chip on a row puts that message on the clipboard, tool output included.
+- **filters** — `ctrl+f` filters the transcript to the turns that mention a word; the badges on the files and chats tabs filter those lists the same way.
+- **queue** — `ctrl+enter` queues a message while a turn is running. queued messages sit above the composer with an `x` on each.
+- **files** — click a file to drop an `@path` into the draft; hover a row for `open` (default app) and `copy` (its full path). typing `@` in the composer searches the folder for you.
+
+### keys
+
+| key | does |
+| --- | --- |
+| `enter` | send |
+| `shift+enter` | new line |
+| `ctrl+enter` | queue it for when the turn ends |
+| `up` | on an empty draft, brings back the prompt you just sent |
+| `esc` | stop the turn; clear a filter or close the find box first |
+| `ctrl+f` | filter the transcript |
+| `ctrl+n` | new chat |
+| `ctrl+1` / `ctrl+2` | files / chats tab |
+| `ctrl+v` | attach the clipboard image |
+
 ## mcp servers
 
 claude reads its own config, as always. the acp tools (opencode, oh-my-pi) take their servers from `%LOCALAPPDATA%\abliterated.cli\mcp.json`, in the shape every other client already uses:
