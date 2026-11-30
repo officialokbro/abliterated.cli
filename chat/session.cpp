@@ -447,6 +447,17 @@ namespace chat
                 // The finished block(s), authoritative over what streamed.
                 const json::Value& msg = m["message"];
                 const std::string& msgId = msg["id"].Str();
+                // Context use: what this request carried, cache included,
+                // against the window the model documents (200k). Claude
+                // reports it per message, so the meter follows the last one.
+                const json::Value& u = msg["usage"];
+                if (u.IsObject())
+                {
+                    long long used = (long long)(u["input_tokens"].Num(0) +
+                                                 u["cache_creation_input_tokens"].Num(0) +
+                                                 u["cache_read_input_tokens"].Num(0));
+                    if (used > 0) { g_s.ctxUsed = used; g_s.ctxSize = 200000; }
+                }
                 for (const auto& c : msg["content"].arr)
                 {
                     const std::string& ct = c["type"].Str();

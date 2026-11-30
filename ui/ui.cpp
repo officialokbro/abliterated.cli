@@ -3373,6 +3373,13 @@ std::string g_chatHitsQ;
             snprintf(pct, sizeof(pct), "ctx %d%%", (int)(frac * 100.0f + 0.5f));
             float pw = TextW(g_mono, 11.5f, pct);
             Text(dl, g_mono, 11.5f, ImVec2(rx - pw, cy - 7.0f), Fade(t.TextInactive, a), pct);
+            // The numbers behind the meter, on hover: a percentage is enough
+            // to glance at, and the counts are what you need when it climbs.
+            ImGui::SetCursorScreenPos(ImVec2(rx - pw - 2.0f, cy - 9.0f));
+            ImGui::InvisibleButton("##ctxmeter", ImVec2(pw + mw + 12.0f, 18.0f));
+            char tip[96];
+            snprintf(tip, sizeof(tip), "%lldk of %lldk tokens in context", st.ctxUsed / 1000, st.ctxSize / 1000);
+            Tooltip(tip);
             rx -= pw + 20.0f;
         }
 
