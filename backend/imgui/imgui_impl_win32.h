@@ -45,6 +45,12 @@ IMGUI_IMPL_API void     ImGui_ImplWin32_EnableDpiAwareness();
 IMGUI_IMPL_API float    ImGui_ImplWin32_GetDpiScaleForHwnd(void* hwnd);       // HWND hwnd
 IMGUI_IMPL_API float    ImGui_ImplWin32_GetDpiScaleForMonitor(void* monitor); // HMONITOR monitor
 
+// fork: lets the app lay out in 96-dpi units while the window is sized in real
+// pixels. Incoming cursor positions are divided by the scale on the way in; the
+// app divides io.DisplaySize and sets io.DisplayFramebufferScale to compensate.
+// imgui 1.92 then bakes the fonts at that density by itself, so text stays sharp.
+IMGUI_IMPL_API void     ImGui_ImplWin32_SetDpiScale(float scale);
+
 // Transparency related helpers (optional) [experimental]
 // - Use to enable alpha compositing transparency with the desktop.
 // - Use together with e.g. clearing your framebuffer with zero-alpha.

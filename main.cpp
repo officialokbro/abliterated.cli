@@ -45,7 +45,8 @@ static bool                      g_running = true;
 static bool                      g_closing = false;
 static float                     g_alpha = 0.0f;       // window fade, 0..1
 
-static const int kW = 560, kH = 404;           // launcher size; the UI asks for more later
+static const int kW = 560, kH = 404;           // launcher size in 96-dpi pixels; the UI asks for more later
+static float g_uiScale = 1.0f;                    // physical pixels per 96-dpi pixel
 static float g_anchorX = 0.0f, g_anchorY = 0.0f;  // centre the window grows around
 static bool  g_sizing = false;                    // inside the user's size / move loop
 static bool  g_selfResize = false;                // our own SetWindowPos, not the user
@@ -199,7 +200,26 @@ static bool FindAsset(const wchar_t* name, wchar_t* out, size_t outCount)
     return false;
 }
 
-static ImFont* AddFont(const wchar_t* file, bool asset, float size, const char* fallback)
+// Poppins carries latin only. A Windows font is merged behind it for the rest —
+// greek, cyrillic, arrows, box drawing, the punctuation a real transcript hits.
+// imgui 1.92 bakes glyphs on demand and the atlas grows, so the ones nothing
+// draws cost nothing. MergeMode folds into the *last* font added, which is why
+// this is called right after the font it belongs to and nothing else.
+static void MergeFont(const wchar_t* windowsFile, float size)
+{
+    wchar_t path[MAX_PATH] = {};
+    swprintf_s(path, L"C:\\Windows\\Fonts\\%s", windowsFile);
+    if (::GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return;
+    char utf8[MAX_PATH * 4] = {};
+    ::WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8, sizeof(utf8), nullptr, nullptr);
+    ImFontConfig cfg;
+    cfg.MergeMode = true;
+    cfg.RasterizerMultiply = 1.1f;
+    ImGui::GetIO().Fonts->AddFontFromFileTTF(utf8, size, &cfg);
+}
+
+static ImFont* AddFont(const wchar_t* file, bool asset, float size, const char* fallback,
+                       const wchar_t* mergeFile = nullptr)
 {
     ImGuiIO& io = ImGui::GetIO();
     ImFontConfig cfg;
@@ -207,13 +227,16 @@ static ImFont* AddFont(const wchar_t* file, bool asset, float size, const char* 
     wchar_t full[MAX_PATH * 2] = {};
     bool found = asset ? FindAsset(file, full, MAX_PATH * 2)
                        : (swprintf_s(full, L"C:\\Windows\\Fonts\\%s", file), ::GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES);
+    ImFont* f = nullptr;
     if (found)
     {
         char utf8[MAX_PATH * 4] = {};
         ::WideCharToMultiByte(CP_UTF8, 0, full, -1, utf8, sizeof(utf8), nullptr, nullptr);
-        if (ImFont* f = io.Fonts->AddFontFromFileTTF(utf8, size, &cfg)) return f;
+        f = io.Fonts->AddFontFromFileTTF(utf8, size, &cfg);
     }
-    return io.Fonts->AddFontFromFileTTF(fallback, size, &cfg);
+    if (!f) f = io.Fonts->AddFontFromFileTTF(fallback, size, &cfg);
+    if (f && mergeFile) MergeFont(mergeFile, size);
+    return f;
 }
 
 // ===================================================================== settings
@@ -258,18 +281,46 @@ static void LoadSettings()
     fclose(f);
 }
 
+// The file's whole contents, so a save can tell whether anything moved.
+static std::string SettingsText()
+{
+    const ui::Settings& s = ui::GetSettings();
+    char head[1600];
+    snprintf(head, sizeof(head),
+             "tool=%d\nopencodeModel=%s\nplanMode=%d\nskipPrompt=%d\nclaudeModel=%d\nacceptEdits=%d\nchatW=%d\nchatH=%d\nfolder=%s\n",
+             s.tool, s.opencodeModel, s.planMode ? 1 : 0, s.skipPrompt ? 1 : 0, s.claudeModel,
+             s.acceptEdits ? 1 : 0, s.chatW, s.chatH, s.folder);
+    std::string out = head;
+    for (const auto& e : s.efforts)
+    {
+        out += "effort:";
+        out += e.first;
+        out += '=';
+        out += e.second;
+        out += '\n';
+    }
+    return out;
+}
+
+// Called on a timer now, not only at exit: a kill or a crash used to lose the
+// folder, the model and the window size. Writing to a sibling and renaming is
+// atomic on one volume, so a reader never sees half a file.
 static void SaveSettings()
 {
+    static std::string last;
+    std::string text = SettingsText();
+    if (text == last) return;
+    last = text;
+
     wchar_t path[MAX_PATH * 2];
     SettingsPath(path, MAX_PATH * 2, true);
+    const std::wstring tmp = std::wstring(path) + L".tmp";
     FILE* f = nullptr;
-    if (_wfopen_s(&f, path, L"w") != 0 || !f) return;
-    const ui::Settings& s = ui::GetSettings();
-    fprintf(f, "tool=%d\nopencodeModel=%s\nplanMode=%d\nskipPrompt=%d\nclaudeModel=%d\nacceptEdits=%d\nchatW=%d\nchatH=%d\nfolder=%s\n",
-            s.tool, s.opencodeModel, s.planMode ? 1 : 0, s.skipPrompt ? 1 : 0, s.claudeModel, s.acceptEdits ? 1 : 0, s.chatW, s.chatH, s.folder);
-    for (const auto& e : s.efforts)
-        fprintf(f, "effort:%s=%s\n", e.first.c_str(), e.second.c_str());
+    if (_wfopen_s(&f, tmp.c_str(), L"wb") != 0 || !f) return;
+    const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     fclose(f);
+    if (!ok || !::MoveFileExW(tmp.c_str(), path, MOVEFILE_REPLACE_EXISTING))
+        ::DeleteFileW(tmp.c_str());
 }
 
 // ===================================================================== host callbacks
@@ -335,12 +386,16 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         {
             POINT p = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             ::ScreenToClient(hWnd, &p);
+            // Hit-testing talks in the UI's units: the window is sized in real
+            // pixels, everything drawn in it is authored for 96 dpi.
+            const float lx = p.x / g_uiScale, ly = p.y / g_uiScale;
             // Edges resize the open chat; the launcher has none.
             if (ui::Resizable())
             {
                 RECT rc; ::GetClientRect(hWnd, &rc);
-                const int b = 6;
-                bool l = p.x < b, r = p.x >= rc.right - b, t = p.y < b, d = p.y >= rc.bottom - b;
+                const float b = 6.0f;
+                const float rw = rc.right / g_uiScale, rh = rc.bottom / g_uiScale;
+                bool l = lx < b, r = lx >= rw - b, t = ly < b, d = ly >= rh - b;
                 if (t && l) return HTTOPLEFT;
                 if (t && r) return HTTOPRIGHT;
                 if (d && l) return HTBOTTOMLEFT;
@@ -351,7 +406,7 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 if (d) return HTBOTTOM;
             }
             // The title bar drags the window; Windows does the moving.
-            if (ui::HitTestCaption((float)p.x, (float)p.y)) return HTCAPTION;
+            if (ui::HitTestCaption(lx, ly)) return HTCAPTION;
         }
         return hit;
     }
@@ -361,8 +416,8 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
             float w, h;
             ui::MinChatSize(&w, &h);
             MINMAXINFO* mmi = (MINMAXINFO*)lParam;
-            mmi->ptMinTrackSize.x = (LONG)w;
-            mmi->ptMinTrackSize.y = (LONG)h;
+            mmi->ptMinTrackSize.x = (LONG)(w * g_uiScale + 0.5f);
+            mmi->ptMinTrackSize.y = (LONG)(h * g_uiScale + 0.5f);
         }
         return 0;
     case WM_ENTERSIZEMOVE: g_sizing = true;  return 0;
@@ -376,10 +431,28 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         }
         // A size we didn't set is the user's (an edge drag, or snapping).
         if (!g_selfResize && wParam == SIZE_RESTORED && ui::Resizable())
-            ui::SetChatSize((float)LOWORD(lParam), (float)HIWORD(lParam));
+            ui::SetChatSize((float)LOWORD(lParam) / g_uiScale, (float)HIWORD(lParam) / g_uiScale);
         // The size loop is modal; draw from here so the content follows the edge.
         if (g_sizing && g_device) RenderFrame();
         return 0;
+    case WM_DPICHANGED:
+    {
+        // Dragged to a monitor with a different density. The window keeps its
+        // 96-dpi size, so scale it and take the rect Windows suggests (that one
+        // is already in the new monitor's pixels). Fonts re-bake by themselves:
+        // imgui derives the glyph density from DisplayFramebufferScale.
+        g_uiScale = (float)HIWORD(wParam) / 96.0f;
+        if (g_uiScale <= 0.0f) g_uiScale = 1.0f;
+        ImGui_ImplWin32_SetDpiScale(g_uiScale);
+        const RECT* r = (const RECT*)lParam;
+        g_selfResize = true;
+        ::SetWindowPos(hWnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                       SWP_NOZORDER | SWP_NOACTIVATE);
+        g_selfResize = false;
+        g_anchorX = (r->left + r->right) * 0.5f;
+        g_anchorY = (r->top + r->bottom) * 0.5f;
+        return 0;
+    }
     case WM_DROPFILES:
     {
         // Drag-drop onto the window: hand image paths to the composer.
@@ -427,7 +500,7 @@ static void RenderFrame()
         ui::WindowSize(&tw, &th);
         RECT rc; ::GetWindowRect(g_hwnd, &rc);
         int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
-        int nw = (int)tw, nh = (int)th;
+        int nw = (int)(tw * g_uiScale + 0.5f), nh = (int)(th * g_uiScale + 0.5f);   // the UI asks in 96-dpi units
         if (g_sizing) {}                      // the user is dragging an edge; follow, don't fight
         else if (nw == cw && nh == ch)
         {
@@ -452,6 +525,17 @@ static void RenderFrame()
 
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
+
+    // Lay out in 96-dpi units and let the framebuffer carry the monitor's
+    // density. imgui bakes the fonts at that factor on its own (1.92), and the
+    // dx11 backend maps the logical viewport onto the real one.
+    if (g_uiScale != 1.0f)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(io.DisplaySize.x / g_uiScale, io.DisplaySize.y / g_uiScale);
+        io.DisplayFramebufferScale = ImVec2(g_uiScale, g_uiScale);
+    }
+
     ImGui::NewFrame();
     velo::NewFrame();
 
@@ -472,6 +556,25 @@ static void RenderFrame()
 
 static int Run()
 {
+    // Per-monitor v2 before any window exists. Without it Windows bitmap-stretches
+    // the whole app at anything above 100%, which is the blur this had.
+    ImGui_ImplWin32_EnableDpiAwareness();
+
+    // One launcher per session. A second copy would fight the first over
+    // settings.txt and over the agent's session files, so it just brings the
+    // first one forward.
+    HANDLE one = ::CreateMutexW(nullptr, FALSE, L"Local\\abliterated.cli.single");
+    if (one && ::GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        if (HWND prev = ::FindWindowW(L"abliterated_cli", L"abliterated.cli"))
+        {
+            ::ShowWindow(prev, SW_RESTORE);
+            ::SetForegroundWindow(prev);
+        }
+        ::CloseHandle(one);
+        return 0;
+    }
+
     // --frames N: render N frames then quit (automated captures).
     int frameLimit = 0;
     for (int i = 1; i < __argc && __wargv; i++)
@@ -483,14 +586,26 @@ static int Run()
                        nullptr, nullptr, L"abliterated_cli", hAppIcon };
     ::RegisterClassExW(&wc);
 
+    // Density of the monitor this opens on. ABL_UI_SCALE overrides it — that's how
+    // the 125/150/200% rendering gets checked without a second screen.
+    g_uiScale = ImGui_ImplWin32_GetDpiScaleForMonitor(::MonitorFromWindow(nullptr, MONITOR_DEFAULTTOPRIMARY));
+    if (g_uiScale <= 0.0f) g_uiScale = 1.0f;
+    wchar_t scaleEnv[32] = {};
+    if (::GetEnvironmentVariableW(L"ABL_UI_SCALE", scaleEnv, 32) > 0)
+    {
+        float s = (float)_wtof(scaleEnv);
+        if (s >= 0.5f && s <= 4.0f) g_uiScale = s;
+    }
+
     RECT wa;
     ::SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    int x = wa.left + ((wa.right - wa.left) - kW) / 2;
-    int y = wa.top + ((wa.bottom - wa.top) - kH) / 2;
+    const int ww = (int)(kW * g_uiScale + 0.5f), wh = (int)(kH * g_uiScale + 0.5f);
+    int x = wa.left + ((wa.right - wa.left) - ww) / 2;
+    int y = wa.top + ((wa.bottom - wa.top) - wh) / 2;
 
     g_hwnd = ::CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED, wc.lpszClassName, L"abliterated.cli",
                                WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
-                               x, y, kW, kH, nullptr, nullptr, wc.hInstance, nullptr);
+                               x, y, ww, wh, nullptr, nullptr, wc.hInstance, nullptr);
     ::SetLayeredWindowAttributes(g_hwnd, 0, 0, LWA_ALPHA);
 
     // Square corners: Windows 11 would otherwise round them.
@@ -514,13 +629,14 @@ static int Run()
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
 
-    ImFont* body = AddFont(L"fonts\\Poppins-Medium.ttf", true, 15.0f, "C:\\Windows\\Fonts\\segoeui.ttf");
-    ImFont* mono = AddFont(L"CascadiaMono.ttf", false, 13.0f, "C:\\Windows\\Fonts\\consola.ttf");
-    ImFont* semi = AddFont(L"fonts\\Poppins-SemiBold.ttf", true, 15.0f, "C:\\Windows\\Fonts\\seguisb.ttf");
+    ImFont* body = AddFont(L"fonts\\Poppins-Medium.ttf", true, 15.0f, "C:\\Windows\\Fonts\\segoeui.ttf", L"segoeui.ttf");
+    ImFont* mono = AddFont(L"CascadiaMono.ttf", false, 13.0f, "C:\\Windows\\Fonts\\consola.ttf", L"consola.ttf");
+    ImFont* semi = AddFont(L"fonts\\Poppins-SemiBold.ttf", true, 15.0f, "C:\\Windows\\Fonts\\seguisb.ttf", L"segoeui.ttf");
     ui::SetFonts(body, mono, mono, semi);
     velo::LoadIcons();                  // Lucide, embedded in velo; after the text fonts
 
     ImGui_ImplWin32_Init(g_hwnd);
+    ImGui_ImplWin32_SetDpiScale(g_uiScale);
     ImGui_ImplDX11_Init(g_device, g_context);
 
     velo::Apply(velo::Preset::Mono);
@@ -564,6 +680,10 @@ static int Run()
 
         RenderFrame();
 
+        // Persist while running, not only on the way out. SaveSettings() is a
+        // no-op until the text changes, so this is a memcmp most of the time.
+        if ((frame % 20) == 0) SaveSettings();
+
         frame++;
         if (frameLimit > 0 && frame >= frameLimit) break;
     }
@@ -578,6 +698,7 @@ static int Run()
     }
 
     SaveSettings();
+    if (one) ::CloseHandle(one);
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

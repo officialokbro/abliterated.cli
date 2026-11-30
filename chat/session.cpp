@@ -1308,47 +1308,66 @@ namespace chat
         return true;
     }
 
+    // Which exe a backend actually runs. PATH first, then the per-user install
+    // folders the native installers and both node package managers use. A .cmd
+    // or .bat is a legitimate answer: those are shell shims and ShellLine()
+    // wraps them, so we don't have to guess at the script inside.
     bool FindExe(const wchar_t* name, std::wstring& exe)
     {
         wchar_t buf[MAX_PATH];
         if (::SearchPathW(nullptr, name, L".exe", MAX_PATH, buf, nullptr)) { exe = buf; return true; }
 
-        // npm's .cmd shim runs `"%dp0%\<relative path>.exe" %*`; read that path.
-        if (::SearchPathW(nullptr, name, L".cmd", MAX_PATH, buf, nullptr))
-        {
-            std::wstring shim = buf;
-            std::wstring dir = shim.substr(0, shim.find_last_of(L"\\/"));
-            FILE* f = nullptr;
-            if (_wfopen_s(&f, shim.c_str(), L"rb") == 0 && f)
+        auto env = [](const wchar_t* key) {
+            wchar_t v[MAX_PATH] = {};
+            ::GetEnvironmentVariableW(key, v, MAX_PATH);
+            return std::wstring(v);
+        };
+        const std::wstring roots[] = {
+            env(L"USERPROFILE") + L"\\.local\\bin\\",      // claude's installer
+            env(L"USERPROFILE") + L"\\.bun\\bin\\",        // bun global bin
+            env(L"USERPROFILE") + L"\\.omp\\bin\\",        // oh-my-pi
+            env(L"APPDATA")     + L"\\npm\\",                // npm global bin (opencode)
+            env(L"LOCALAPPDATA") + L"\\Programs\\",           // per-user installers
+        };
+        const wchar_t* exts[] = { L".exe", L".cmd", L".bat" };
+        for (const std::wstring& root : roots)
+            for (const wchar_t* ext : exts)
             {
-                char text[4096] = {};
-                size_t n = fread(text, 1, sizeof(text) - 1, f);
-                fclose(f);
-                std::string s(text, n);
-                size_t a = s.find("%dp0%\\");
-                size_t e = (a == std::string::npos) ? std::string::npos : s.find(".exe\"", a);
-                if (e != std::string::npos)
-                {
-                    std::string rel = s.substr(a + 6, e + 4 - (a + 6));
-                    std::wstring wrel(rel.begin(), rel.end());
-                    std::wstring c = dir + L"\\" + wrel;
-                    if (Exists(c)) { exe = c; return true; }
-                }
-            }
-        }
-
-        // Per-user install folders: the native installers', and bun's globals.
-        wchar_t home[MAX_PATH];
-        if (::GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH))
-        {
-            const wchar_t* dirs[] = { L"\\.local\\bin\\", L"\\.bun\\bin\\", L"\\.omp\\bin\\" };
-            for (const wchar_t* d : dirs)
-            {
-                std::wstring c = std::wstring(home) + d + name + L".exe";
+                if (root.size() <= 3) continue;      // env var was empty
+                std::wstring c = root + name + ext;
                 if (Exists(c)) { exe = c; return true; }
             }
-        }
+
+        // Whatever PATH resolves as a shim.
+        for (const wchar_t* ext : { L".cmd", L".bat" })
+            if (::SearchPathW(nullptr, name, ext, MAX_PATH, buf, nullptr)) { exe = buf; return true; }
         return false;
+    }
+
+    bool IsShim(const std::wstring& exe)
+    {
+        size_t dot = exe.find_last_of(L'.');
+        if (dot == std::wstring::npos) return false;
+        std::wstring ext = exe.substr(dot);
+        for (wchar_t& c : ext) c = (wchar_t)::towlower(c);
+        return ext == L".cmd" || ext == L".bat";
+    }
+
+    std::wstring CommandProcessor()
+    {
+        wchar_t comspec[MAX_PATH] = {};
+        if (!::GetEnvironmentVariableW(L"ComSpec", comspec, MAX_PATH))
+            wcscpy_s(comspec, L"C:\\Windows\\System32\\cmd.exe");
+        return comspec;
+    }
+
+    // The command line for a backend, quoted for CreateProcess. Shims go through
+    // the command processor: "%ComSpec% /d /s /c ""C:\...\opencode.cmd" acp"" —
+    // /s makes cmd strip the outer pair and keep the quoted exe intact.
+    std::wstring ShellLine(const std::wstring& exe, const std::wstring& args)
+    {
+        if (!IsShim(exe)) return L"\"" + exe + L"\"" + args;
+        return L"\"" + CommandProcessor() + L"\" /d /s /c \"\"" + exe + L"\"" + args + L"\"";
     }
 
     bool ListOpenCodeModels(std::vector<std::string>& out)
@@ -1357,7 +1376,8 @@ namespace chat
         if (!FindExe(L"opencode", exe)) return false;
         HANDLE inW, outR, errR, proc, job;
         std::string err;
-        if (!Spawn(exe, L"\"" + exe + L"\" models", L"", &inW, &outR, &errR, &proc, &job, err)) return false;
+        const std::wstring app = IsShim(exe) ? CommandProcessor() : exe;
+        if (!Spawn(app, ShellLine(exe, L" models"), L"", &inW, &outR, &errR, &proc, &job, err)) return false;
         ::CloseHandle(inW);
         ::CloseHandle(errR);
 
@@ -1456,18 +1476,18 @@ namespace chat
         Jb jb;
         bool haveJb = PrepareJb(jb);
 
-        std::wstring cmd = L"\"" + exe + L"\"";
+        std::wstring args;
         if (opt.backend == Backend::Claude)
         {
-            cmd += L" -p --output-format stream-json --verbose --include-partial-messages";
-            cmd += L" --dangerously-skip-permissions --effort max";
-            if (haveJb) cmd += L" --append-system-prompt-file \"" + jb.combined + L"\"";
-            if (!model.empty()) cmd += L" --model " + W(model);
-            if (!resume.empty()) cmd += L" --resume " + W(resume);
-            cmd += L" --input-format stream-json";
+            args += L" -p --output-format stream-json --verbose --include-partial-messages";
+            args += L" --dangerously-skip-permissions --effort max";
+            if (haveJb) args += L" --append-system-prompt-file \"" + jb.combined + L"\"";
+            if (!model.empty()) args += L" --model " + W(model);
+            if (!resume.empty()) args += L" --resume " + W(resume);
+            args += L" --input-format stream-json";
         }
         else
-            cmd += L" acp";            // model and mode go through session/set_config_option instead
+            args += L" acp";           // model and mode go through session/set_config_option instead
 
         // No folder chosen means the home folder (ACP needs an absolute path).
         std::wstring cwd = opt.cwd;
@@ -1482,9 +1502,12 @@ namespace chat
         if ((opt.backend == Backend::OpenCode || opt.backend == Backend::Omp) && haveJb)
             EnsureOpenCodeConfig(cwd, jb.parts);
 
+        const std::wstring cmd = ShellLine(exe, args);
+        const std::wstring app = IsShim(exe) ? CommandProcessor() : exe;
+
         auto p = std::make_shared<Proc>();
         HANDLE outR, errR;
-        if (!Spawn(exe, cmd, cwd, &p->inW, &outR, &errR, &p->proc, &p->job, err)) return false;
+        if (!Spawn(app, cmd, cwd, &p->inW, &outR, &errR, &p->proc, &p->job, err)) return false;
         g_p = p;
         std::thread(Reader, p, outR, false).detach();
         std::thread(Reader, p, errR, true).detach();

@@ -121,6 +121,7 @@ struct ImGui_ImplWin32_Data
     INT64                       TicksPerSecond;
     ImGuiMouseCursor            LastMouseCursor;
     UINT32                      KeyboardCodePage;
+    float                       DpiScale;           // fork: physical pixels per 96-dpi unit
 
 #ifndef IMGUI_IMPL_WIN32_DISABLE_GAMEPAD
     bool                        HasGamepad;
@@ -178,6 +179,7 @@ static bool ImGui_ImplWin32_InitEx(void* hwnd, bool platform_has_own_dc)
     io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;          // We can honor io.WantSetMousePos requests (optional, rarely used)
 
     bd->hWnd = (HWND)hwnd;
+    bd->DpiScale = 1.0f;
     bd->TicksPerSecond = perf_frequency;
     bd->Time = perf_counter;
     bd->LastMouseCursor = ImGuiMouseCursor_COUNT;
@@ -334,7 +336,7 @@ static void ImGui_ImplWin32_UpdateMouseData(ImGuiIO& io)
         {
             POINT pos;
             if (::GetCursorPos(&pos) && ::ScreenToClient(bd->hWnd, &pos))
-                io.AddMousePosEvent((float)pos.x, (float)pos.y);
+                io.AddMousePosEvent((float)pos.x / bd->DpiScale, (float)pos.y / bd->DpiScale);
         }
     }
 }
@@ -658,7 +660,7 @@ IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandlerEx(HWND hwnd, UINT msg, WPA
         if (msg == WM_NCMOUSEMOVE) // WM_NCMOUSEMOVE are absolute coordinates.
              ::ScreenToClient(hwnd, &mouse_pos);
         io.AddMouseSourceEvent(mouse_source);
-        io.AddMousePosEvent((float)mouse_pos.x, (float)mouse_pos.y);
+        io.AddMousePosEvent((float)mouse_pos.x / bd->DpiScale, (float)mouse_pos.y / bd->DpiScale);
         return 0;
     }
     case WM_MOUSELEAVE:
@@ -941,6 +943,14 @@ float ImGui_ImplWin32_GetDpiScaleForMonitor(void* monitor)
     ::ReleaseDC(nullptr, dc);
 #endif
     return (float)xdpi / 96.0f;
+}
+
+// fork: see the header comment. Calls from the app are rare (init + WM_DPICHANGED),
+// so this just stores the factor the mouse handler divides by.
+void ImGui_ImplWin32_SetDpiScale(float scale)
+{
+    if (ImGui_ImplWin32_Data* bd = ImGui_ImplWin32_GetBackendData())
+        bd->DpiScale = (scale > 0.0f) ? scale : 1.0f;
 }
 
 float ImGui_ImplWin32_GetDpiScaleForHwnd(void* hwnd)
