@@ -1217,6 +1217,9 @@ namespace
     };
     std::vector<RowH> g_rowH;
     std::string g_rowHSession;
+    // 0..1: how far the transcript is scrolled away from the newest message.
+    // Drives the jump-to-latest pill.
+    float g_away = 0.0f;
 
     uint64_t RowFingerprint(const chat::Message& m)
     {
@@ -1277,12 +1280,31 @@ namespace
         ImGui::SetCursorScreenPos(o);
         ImGui::Dummy(ImVec2(w, 14.0f));
 
-        if (g_rowHSession != st.sessionId) { g_rowH.clear(); g_rowHSession = st.sessionId; }
+        if (g_rowHSession != st.sessionId) { g_rowH.clear(); g_rowHSession = st.sessionId; g_away = 0.0f; }
         if (g_rowH.size() < st.msgs.size()) g_rowH.resize(st.msgs.size());
         // The window's clip rect is the viewport; rows well outside it keep
         // their measured height and are not laid out at all.
         const ImVec2 clipMin = dl->GetClipRectMin(), clipMax = dl->GetClipRectMax();
         const float kSlack = 240.0f;
+
+        // Jump-to-latest pill. Its button is submitted before the rows so it
+        // keeps the click when a card happens to sit under it; the pill itself
+        // is drawn last, after the rows, so it lands on top of them.
+        ImVec2 pillMn(0.0f, 0.0f), pillMx(0.0f, 0.0f);
+        bool pillHot = false;
+        bool pillAway = g_away > 0.01f;
+        if (pillAway)
+        {
+            const float pw = 88.0f, ph = 28.0f;
+            pillMn = ImVec2(floorf(o.x + (w - pw) * 0.5f),
+                            floorf(mx.y - 12.0f - ph + (1.0f - EaseF(Ease::OutCubic, g_away)) * 8.0f));
+            pillMx = ImVec2(pillMn.x + pw, pillMn.y + ph);
+            ImGui::SetCursorScreenPos(pillMn);
+            ImGui::InvisibleButton("##latest", ImVec2(pw, ph));
+            pillHot = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) g_forceScroll = true;
+            ImGui::SetCursorScreenPos(o);
+        }
 
         for (size_t mi = 0; mi < st.msgs.size(); mi++)
         {
@@ -1393,6 +1415,24 @@ namespace
         if ((st.revision != g_lastRev && stick) || g_forceScroll) ImGui::SetScrollHereY(1.0f);
         g_lastRev = st.revision;
         g_forceScroll = false;
+
+        {
+            float away = ImGui::GetScrollMaxY() - ImGui::GetScrollY();
+            g_away = Approach(g_away, away > 80.0f ? 1.0f : 0.0f, 14.0f, dt);
+        }
+        if (pillAway)
+        {
+            float aa = viewA * EaseF(Ease::OutCubic, g_away);
+            ImU32 fg = Fade(pillHot ? t.Text : t.TextInactive, aa);
+            // Opaque: the pill sits over transcript text, which must not read
+            // through it while you are scrolled up.
+            dl->AddRectFilled(pillMn, pillMx, Fade(pillHot ? t.ElementHover : t.Element, aa), 14.0f);
+            dl->AddRect(pillMn, pillMx, Fade(LerpCol(t.Border, t.TextInactive, pillHot ? 0.5f : 0.0f), aa), 14.0f);
+            float ccx = pillMn.x + 20.0f, ccy = pillMn.y + 14.0f;
+            dl->AddLine(ImVec2(ccx - 4.0f, ccy - 2.4f), ImVec2(ccx, ccy + 2.0f), fg, 1.3f);
+            dl->AddLine(ImVec2(ccx, ccy + 2.0f), ImVec2(ccx + 4.0f, ccy - 2.4f), fg, 1.3f);
+            Text(dl, g_body, 12.5f, ImVec2(ccx + 11.0f, pillMn.y + 6.0f), fg, "latest");
+        }
 
         ImGui::EndChild();
         ImGui::PopStyleVar(3);
