@@ -117,7 +117,22 @@ namespace chat
         }
 
         // ============================================================ chat model
-        void Notice(const std::string& text, bool err)
+
+        // "starting <agent> in <dir>" is only worth a line while the handshake
+        // runs; once the session is up the empty state says the same thing in
+        // the middle of the view, and a stale line at the top reads like history.
+        void DropStartNotice()
+        {
+            if (g_s.msgs.empty()) return;
+            Message& m = g_s.msgs.back();
+            if (m.role != Message::Notice || m.error) return;
+            if (m.text.compare(0, 9, "starting ") != 0 && m.text.compare(0, 25, "reopening a session with ") != 0)
+                return;
+            g_s.msgs.pop_back();
+            g_s.revision++;
+        }
+
+    void Notice(const std::string& text, bool err)
         {
             Message m;
             m.role = Message::Notice;
@@ -333,6 +348,7 @@ namespace chat
                     if (r["subtype"].Str() == "success")
                     {
                         g_s.ready = true;
+                        DropStartNotice();
                         g_s.commands.clear();
                         for (const auto& c : r["response"]["commands"].arr)
                             g_s.commands.push_back({ c["name"].Str(), c["description"].Str(), c["argumentHint"].Str() });
@@ -364,6 +380,7 @@ namespace chat
                 if (m["subtype"].Str() == "init")
                 {
                     g_s.ready = true;
+                        DropStartNotice();
                     g_s.sessionId = m["session_id"].Str();
                     g_s.model = m["model"].Str();
                     g_s.cwd = m["cwd"].Str();
@@ -800,7 +817,7 @@ namespace chat
                 if (g_configIds[i] != rid) continue;
                 g_configIds.erase(g_configIds.begin() + i);
                 if (result) TakeConfig((*result)["configOptions"]);
-                if (g_startupConfigs > 0 && --g_startupConfigs == 0) g_s.ready = true;
+                if (g_startupConfigs > 0 && --g_startupConfigs == 0) { g_s.ready = true; DropStartNotice(); }
                 return true;
             }
             return false;
@@ -1174,7 +1191,7 @@ namespace chat
                     TakeConfig(r["configOptions"]);
                     if (!g_opt.model.empty() && g_opt.model != g_s.modelValue) { SetConfig("model", g_opt.model); g_startupConfigs++; }
                     if (!g_opt.mode.empty() && g_opt.mode != g_s.modeValue)    { SetConfig("mode", g_opt.mode);   g_startupConfigs++; }
-                    if (g_startupConfigs == 0) g_s.ready = true;
+                    if (g_startupConfigs == 0) { g_s.ready = true; DropStartNotice(); }
                 }
                 else if (rid == g_idPrompt)
                 {
