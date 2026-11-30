@@ -105,6 +105,16 @@ open `abliterated.sln`, pick **release / x64**, build. output lands at `bin/rele
 
 no vcpkg, no cmake. dear imgui ships in-tree under `backend/imgui/`.
 
+## test
+
+`tools/smoke.ps1` is the end-to-end check: it compiles `tools/stub/fake_claude.cs` (a stub `claude` that speaks the same stream-json protocol) with the .NET Framework's `csc`, launches the built exe with `ABL_DATA_DIR` pointed at a scratch folder and the stub first on `PATH`, clicks launch, types a prompt, and fails unless that prompt reached the stub's stdin. a screenshot of the chat lands in `tools/out/chat.png`.
+
+```
+powershell -ExecutionPolicy Bypass -File tools/smoke.ps1
+```
+
+no api key, no npm install, and nothing is written outside `tools/out`. the stub also answers `edit ...` with a tool call and a permission request, `fail ...` with a 403, and `slow ...` with a long turn, so the permission card, the error path and the queue can be driven by hand the same way.
+
 ## run
 
 `abliterated.exe`. pick a folder, pick a tool, pick a model, hit the star. the window opens where you left it, and the chat keeps its size.
@@ -132,6 +142,7 @@ assets/icon.png     star glyph (source for the exe icon)
 assets/icon.ico     multi-size app icon (256/128/64/48/32/16)
 assets/jb/          the jailbreak, three layers (embedded via res/abliterated.rc)
 res/                resource script and ids
+tools/              the smoke test and the stub agent it talks to
 ```
 
 ## credits
