@@ -445,7 +445,15 @@ std::string g_resumeNext;
     {
         if (TextW(f, size, s.c_str()) <= maxW) return s;
         std::string out = s;
-        while (!out.empty() && TextW(f, size, (out + "...").c_str()) > maxW) out.pop_back();
+        // A byte is not a character: a title in chinese would otherwise lose
+        // half a glyph and draw a replacement mark before the dots.
+        auto pop = [&out]() {
+            size_t i = out.size();
+            while (i > 0 && ((unsigned char)out[i - 1] & 0xC0) == 0x80) i--;   // its tail bytes
+            if (i > 0) i--;                                                    // and its lead
+            out.resize(i);
+        };
+        while (!out.empty() && TextW(f, size, (out + "...").c_str()) > maxW) pop();
         return out + "...";
     }
 

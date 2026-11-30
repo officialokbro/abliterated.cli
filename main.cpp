@@ -204,26 +204,56 @@ static bool FindAsset(const wchar_t* name, wchar_t* out, size_t outCount)
     return false;
 }
 
+// A font file's bytes, kept once however many faces merge it. Each merged
+// face would otherwise hold its own copy, and a cjk font is twenty megabytes;
+// three faces of two of them would be sixty of the same bytes three times.
+static const std::vector<unsigned char>& FontFile(const wchar_t* path)
+{
+    struct Entry { std::wstring path; std::vector<unsigned char> bytes; };
+    static std::vector<Entry> cache;
+    for (const Entry& e : cache) if (e.path == path) return e.bytes;
+    std::vector<unsigned char> bytes;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"rb") == 0 && f)
+    {
+        fseek(f, 0, SEEK_END);
+        long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (n > 0)
+        {
+            bytes.resize((size_t)n);
+            if (fread(bytes.data(), 1, (size_t)n, f) != (size_t)n) bytes.clear();
+        }
+        fclose(f);
+    }
+    cache.push_back({ path, std::move(bytes) });
+    return cache.back().bytes;
+}
+
 // Poppins carries latin only. A Windows font is merged behind it for the rest —
 // greek, cyrillic, arrows, box drawing, the punctuation a real transcript hits.
 // imgui 1.92 bakes glyphs on demand and the atlas grows, so the ones nothing
 // draws cost nothing. MergeMode folds into the *last* font added, which is why
-// this is called right after the font it belongs to and nothing else.
+// this is called right after the font it belongs to and nothing else. The bytes
+// are handed over rather than read again, and the atlas is told it does not own
+// them: they live as long as the cache, which outlives the window.
 static void MergeFont(const wchar_t* windowsFile, float size)
 {
     wchar_t path[MAX_PATH] = {};
     swprintf_s(path, L"C:\\Windows\\Fonts\\%s", windowsFile);
     if (::GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return;
-    char utf8[MAX_PATH * 4] = {};
-    ::WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8, sizeof(utf8), nullptr, nullptr);
+    const std::vector<unsigned char>& bytes = FontFile(path);
+    if (bytes.size() < 100) return;
     ImFontConfig cfg;
     cfg.MergeMode = true;
     cfg.RasterizerMultiply = 1.1f;
-    ImGui::GetIO().Fonts->AddFontFromFileTTF(utf8, size, &cfg);
+    cfg.FontDataOwnedByAtlas = false;
+    snprintf(cfg.Name, sizeof(cfg.Name), "%s", "merged");
+    ImGui::GetIO().Fonts->AddFontFromMemoryTTF((void*)bytes.data(), (int)bytes.size(), size, &cfg);
 }
 
 static ImFont* AddFont(const wchar_t* file, bool asset, float size, const char* fallback,
-                       const wchar_t* mergeFile = nullptr)
+                       const wchar_t* mergeFile = nullptr, bool cjk = false)
 {
     ImGuiIO& io = ImGui::GetIO();
     ImFontConfig cfg;
@@ -239,7 +269,17 @@ static ImFont* AddFont(const wchar_t* file, bool asset, float size, const char* 
         f = io.Fonts->AddFontFromFileTTF(utf8, size, &cfg);
     }
     if (!f) f = io.Fonts->AddFontFromFileTTF(fallback, size, &cfg);
-    if (f && mergeFile) MergeFont(mergeFile, size);
+    if (f && mergeFile)
+    {
+        MergeFont(mergeFile, size);
+        // Neither face carries cjk, so chinese, japanese and korean text -
+        // in a transcript or in a file name - drew as question marks. YaHei
+        // brings han and kana, Malgun brings hangul. Only the body face gets
+        // them: it is what both draw with, and every merged face costs its
+        // font file in memory. imgui bakes glyphs on demand, so a session
+        // that never shows one pays only the load.
+        if (cjk) { MergeFont(L"msyh.ttc", size); MergeFont(L"malgun.ttf", size); }
+    }
     return f;
 }
 
@@ -870,9 +910,9 @@ static int Run()
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
 
-    ImFont* body = AddFont(L"fonts\\Poppins-Medium.ttf", true, 15.0f, "C:\\Windows\\Fonts\\segoeui.ttf", L"segoeui.ttf");
-    ImFont* mono = AddFont(L"CascadiaMono.ttf", false, 13.0f, "C:\\Windows\\Fonts\\consola.ttf", L"consola.ttf");
-    ImFont* semi = AddFont(L"fonts\\Poppins-SemiBold.ttf", true, 15.0f, "C:\\Windows\\Fonts\\seguisb.ttf", L"segoeui.ttf");
+    ImFont* body = AddFont(L"fonts\\Poppins-Medium.ttf", true, 15.0f, "C:\\Windows\\Fonts\\segoeui.ttf", L"segoeui.ttf", true);
+    ImFont* mono = AddFont(L"CascadiaMono.ttf", false, 13.0f, "C:\\Windows\\Fonts\\consola.ttf", L"consola.ttf", true);
+    ImFont* semi = AddFont(L"fonts\\Poppins-SemiBold.ttf", true, 15.0f, "C:\\Windows\\Fonts\\seguisb.ttf", L"segoeui.ttf", true);
     ui::SetFonts(body, mono, mono, semi);
     velo::LoadIcons();                  // Lucide, embedded in velo; after the text fonts
 

@@ -149,3 +149,7 @@ tools/              the smoke test and the stub agent it talks to
 
 - **dear imgui** — mit, omar cornut and contributors
 - **poppins** — sil open font license 1.1
+- **windows fonts** — segoe ui, consola, yahei and malgun are merged in at
+  runtime for the glyphs poppins has none of (greek, cyrillic, arrows, box
+  drawing, han, kana, hangul); nothing is shipped, they are read out of
+  `c:\windows\fonts` and skipped if missing
