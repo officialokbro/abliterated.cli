@@ -1060,6 +1060,18 @@ namespace
         return h;
     }
 
+    // A block that got cut says so in its bottom right corner, over its own
+    // text, instead of ending in the middle of a sentence.
+    void ClippedHint(ImDrawList* dl, ImVec2 mn, ImVec2 mx, int more, float a, float alpha)
+    {
+        const Theme& t = theme();
+        char buf[48];
+        snprintf(buf, sizeof(buf), "%d more line%s", more, more == 1 ? "" : "s");
+        float tw = TextW(g_mono, 10.5f, buf) + 12.0f;
+        ImVec2 bmx(mx.x - 12.0f, mx.y - 4.0f), bmn(bmx.x - tw, bmx.y - 15.0f);
+        dl->AddRectFilled(bmn, bmx, Fade(t.Section, alpha), 4.0f);
+        Text(dl, g_mono, 10.5f, ImVec2(bmn.x + 6.0f, bmn.y + 2.0f), Fade(t.TextInactive, alpha * 0.9f), buf);
+    }
     struct DiffRow { int kind; std::string text; };   // -1 gone, 0 same, 1 new
 
     // Line diff for an edit: matching lines are context, the rest are shown
@@ -1178,7 +1190,13 @@ namespace
         float difH = drows.empty() ? 0.0f : VMin((float)drows.size(), floorf(260.0f / dlh)) * dlh;
         float rh = b.result.empty() ? 0.0f : g_mono->CalcTextSizeA(csz, FLT_MAX, innerW, b.result.c_str()).y;
         const float maxPart = 260.0f;
+        // Heights before the cut, so a clipped block can say how much more
+        // it holds instead of just stopping mid-sentence.
+        float dhFull = dh, rhFull = rh;
         dh = VMin(dh, maxPart); rh = VMin(rh, maxPart);
+        const float cLineH = g_mono->CalcTextSizeA(csz, FLT_MAX, 0.0f, "M").y;
+        int dhMore = dhFull > dh + 0.5f ? (int)ceilf((dhFull - dh) / VMax(1.0f, cLineH)) : 0;
+        int rhMore = rhFull > rh + 0.5f ? (int)ceilf((rhFull - rh) / VMax(1.0f, cLineH)) : 0;
         // Permission buttons wrap, so an agent that offers four choices (allow
         // once / always, deny once / always) still fits inside the card instead
         // of spilling past its right edge.
@@ -1248,6 +1266,7 @@ namespace
             {
                 dl->PushClipRect(ImVec2(mn.x, by), ImVec2(mx.x, by + dh), true);
                 Wrapped(dl, g_mono, csz, ImVec2(mn.x + pad, by), innerW, Fade(t.TextInactive, ba), detail.c_str());
+                if (dhMore > 0) ClippedHint(dl, ImVec2(mn.x, by), ImVec2(mx.x, by + dh), dhMore, a, ba);
                 dl->PopClipRect();
                 by += dh + 10.0f;
             }
@@ -1264,6 +1283,7 @@ namespace
                 by += 16.0f;
                 dl->PushClipRect(ImVec2(mn.x, by), ImVec2(mx.x, by + rh), true);
                 Wrapped(dl, g_mono, csz, ImVec2(mn.x + pad, by), innerW, Fade(b.error ? t.Risky : t.Text, ba), b.result.c_str());
+                if (rhMore > 0) ClippedHint(dl, ImVec2(mn.x, by), ImVec2(mx.x, by + rh), rhMore, a, ba);
                 dl->PopClipRect();
                 by += rh + 10.0f;
             }
