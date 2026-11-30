@@ -596,6 +596,12 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         // WS_THICKFRAME is only there for resizing: the client area is the whole window.
         if (wParam) return 0;
         break;
+    case WM_NCLBUTTONDBLCLK:
+        // The launcher is not resizable-mouthed and comes back from a zoom on
+        // its own, so a double-click on its bar would flash full screen and
+        // drop back. Swallow it; the chat still maximises.
+        if (!ui::Resizable()) return 0;
+        break;
     case WM_NCHITTEST:
     {
         LRESULT hit = ::DefWindowProcW(hWnd, msg, wParam, lParam);

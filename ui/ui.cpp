@@ -769,15 +769,18 @@ std::string g_resumeNext;
                           Fade(t.Text, a * (0.15f + 0.85f * Blink())));
 
         // Window buttons: square, full bar height. Close inverts to white. In the
-        // chat a Back button joins them on the left.
+        // chat a Back button joins them on the left. The launcher has one size,
+        // so it gets no maximise: a button that undoes itself reads as broken.
         const float bw = 40.0f;
         bool zoomed = g_host.IsMaximized && g_host.IsMaximized();
-        int count = g_chatMode ? 4 : 3;
+        int kinds[4] = { 1, 3, 0, 0 };                 // minimise, close
+        int count = 2;                                  // 0 back, 1 minimise, 2 maximise, 3 close
+        if (g_chatMode) { kinds[0] = 0; kinds[1] = 1; kinds[2] = 2; kinds[3] = 3; count = 4; }
         g_barButtonsLeft = o.x + W - bw * count;
         g_barBottom = o.y + kBarH;
         for (int i = 0; i < count; i++)
         {
-            int kind = (count == 4) ? i : i + 1;       // 0 back, 1 minimise, 2 maximise, 3 close
+            int kind = kinds[i];
             ImVec2 mn(o.x + W - bw * (count - i), o.y), mx(mn.x + bw, o.y + kBarH - 1.0f);
             char id[24]; snprintf(id, sizeof(id), "##bar%d", kind);
             float hot = 0.0f;
