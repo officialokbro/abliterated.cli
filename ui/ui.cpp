@@ -155,6 +155,9 @@ namespace
     // Plain Enter in the composer, caught by the input's char filter (it never
     // reaches the text). Shift+Enter is a new line; Ctrl+Enter queues.
     bool g_enterHit = false;
+int  g_histPos = 0;                 // walking back through sent prompts
+std::string g_histDraft;            // the half-typed text the walk parked
+std::vector<chat::Attachment> g_histAtts;
 
     // Inline rename in the chat list.
     std::string g_renameId;
@@ -553,6 +556,7 @@ std::string g_resumeNext;
         g_pending = g_input;
         g_pendingSet = true;
         g_focusInput = true;
+        g_histPos = 0; g_histDraft.clear(); g_histAtts.clear();
         g_lastRev = -1;
         g_forceScroll = true;
         g_rootFor.clear();
@@ -2705,21 +2709,42 @@ std::string g_resumeNext;
         else
             g_mentSel = g_mentTop = 0;
 
-        // Up on an empty draft brings back the prompt you just sent, with its
-        // attachments, so a typo can be fixed and sent again instead of
-        // retyped. It only fires in an empty composer with no popup open.
+        // Up walks back through the prompts already sent in this chat, with the
+        // attachments they went out with; Down walks forward again and, past the
+        // newest, puts back whatever was half-typed. The walk starts only from an
+        // empty box, so inside real text the arrow still moves the caret.
         bool composerActive = ImGui::GetStateStorage()->GetBool(ImGui::GetID("##composeactive"));
-        if (composerActive && !mentOpen && g_input.empty() && g_pendingAtts.empty() &&
-            ImGui::IsKeyPressed(ImGuiKey_UpArrow, false))
+        if (composerActive && !mentOpen && g_input.find('\n') == std::string::npos)
         {
-            for (size_t k = st.msgs.size(); k > 0; k--)
+            std::vector<const chat::Message*> sent;
+            for (const chat::Message& m : st.msgs)
+                if (m.role == chat::Message::User && !m.text.empty()) sent.push_back(&m);
+            if (g_histPos > (int)sent.size()) g_histPos = (int)sent.size();
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, false) && g_histPos < (int)sent.size() &&
+                (g_input.empty() || g_histPos > 0))
             {
-                const chat::Message& prev = st.msgs[k - 1];
-                if (prev.role != chat::Message::User) continue;
-                if (prev.text.empty()) continue;
-                ComposerSet(prev.text, false);
-                g_pendingAtts = prev.attachments;
-                break;
+                if (g_histPos == 0) { g_histDraft = g_input; g_histAtts = g_pendingAtts; }
+                g_histPos++;
+                const chat::Message& p = *sent[sent.size() - g_histPos];
+                ComposerSet(p.text, false);
+                g_pendingAtts = p.attachments;
+                g_focusInput = true;
+            }
+            else if (g_histPos > 0 && ImGui::IsKeyPressed(ImGuiKey_DownArrow, false))
+            {
+                g_histPos--;
+                if (g_histPos == 0)
+                {
+                    ComposerSet(g_histDraft, false);
+                    g_pendingAtts = g_histAtts;
+                }
+                else
+                {
+                    const chat::Message& p = *sent[sent.size() - g_histPos];
+                    ComposerSet(p.text, false);
+                    g_pendingAtts = p.attachments;
+                }
+                g_focusInput = true;
             }
         }
         ImVec2 inMn(bmn.x + 13.0f, bmn.y + 11.0f + chipRowH);
@@ -2846,6 +2871,7 @@ std::string g_resumeNext;
             ComposerSet("", false);
             if (busy || !st.ready) g_queue.push_back({ msg, atts });
             else Submit(msg, atts);
+            g_histPos = 0; g_histDraft.clear(); g_histAtts.clear();
         }
         else if ((enter || clicked) && canSend)
         {
@@ -2853,6 +2879,7 @@ std::string g_resumeNext;
             atts.swap(g_pendingAtts);
             ComposerSet("", false);
             Submit(msg, atts);
+            g_histPos = 0; g_histDraft.clear(); g_histAtts.clear();
         }
         if (ctrlEnter) g_focusInput = true;  // Ctrl+Enter validates the input, which drops focus
     }
