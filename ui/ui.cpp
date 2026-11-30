@@ -4511,6 +4511,18 @@ void ui::Draw()
     // Ctrl+1 / Ctrl+2 pick a sidebar tab. Everything else that already claimed
     // Escape this frame (the slash list, a rename field, the launch prompt) set
     // g_escTaken, so one press never does two things.
+    //
+    // The find box is this block's neighbour, not its child, so it has to run
+    // first: below, the turn would be stopped on the same press that closed the
+    // box, and the one thing Esc is documented to close first would cost a turn.
+    // Escape closes the find box before it reaches the running turn.
+    if (g_findOn && !g_escTaken && !g_promptOpen && ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        g_findOn = false;
+        g_findQ[0] = 0;
+        g_escTaken = true;
+        g_focusInput = true;
+    }
     if (!g_escTaken && !g_promptOpen && ImGui::IsKeyPressed(ImGuiKey_Escape) && chat::Get().busy)
     {
         chat::Interrupt();
@@ -4537,14 +4549,6 @@ void ui::Draw()
             if (g_findOn) { g_findFocus = true; g_findJump = true; }
             else g_findQ[0] = 0;
         }
-    }
-    // Escape closes the find box before it reaches the running turn.
-    if (g_findOn && !g_escTaken && !g_promptOpen && ImGui::IsKeyPressed(ImGuiKey_Escape))
-    {
-        g_findOn = false;
-        g_findQ[0] = 0;
-        g_escTaken = true;
-        g_focusInput = true;
     }
 }
 
