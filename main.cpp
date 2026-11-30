@@ -825,7 +825,10 @@ static int Run()
     HANDLE one = ::CreateMutexW(nullptr, FALSE, L"Local\\abliterated.cli.single");
     if (one && ::GetLastError() == ERROR_ALREADY_EXISTS)
     {
-        if (HWND prev = ::FindWindowW(L"abliterated_cli", L"abliterated.cli"))
+        // By class, not by title: the title carries the state ("- working",
+        // "- needs you"), so matching the idle one would find nothing exactly
+        // when a second click is most likely.
+        if (HWND prev = ::FindWindowW(L"abliterated_cli", nullptr))
         {
             ::ShowWindow(prev, SW_RESTORE);
             ::SetForegroundWindow(prev);
