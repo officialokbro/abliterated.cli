@@ -3953,12 +3953,17 @@ std::string g_resumeNext;
             { 3, "Restart this chat", "start the cli again" },
             { 4, "Stop this turn", "interrupt the agent" },
             { 5, "Export this chat", "as markdown" },
+            { 6, "Reduce motion", "snap instead of easing" },
         };
         for (const Act& ac : acts)
         {
             if (ac.id == 4 && !st.busy) continue;
-            if (!FoldHas(ac.label, q)) continue;
-            rows.push_back({ 0, ac.id, std::string(), ac.label, ac.sub });
+            // The motion row says which way it is now, so it reads as a
+            // state and not a button somebody has to try to find out.
+            std::string label = ac.label;
+            if (ac.id == 6) label += ui::GetSettings().reduceMotion ? ": on" : ": off";
+            if (!FoldHas(label, q)) continue;
+            rows.push_back({ 0, ac.id, std::string(), label, ac.sub });
         }
         for (const chat::SessionInfo& h : st.history)
         {
@@ -4071,6 +4076,12 @@ std::string g_resumeNext;
                 else if (row.act == 2) g_sideTab = 0;
                 else if (row.act == 3) { if (st.sessionId.empty()) g_palNew = true; else g_resumeNext = st.sessionId; }
                 else if (row.act == 4) chat::Interrupt();
+                else if (row.act == 6)
+                {
+                    ui::Settings& s = ui::GetSettings();
+                    s.reduceMotion = !s.reduceMotion;
+                    velo::theme().Animations = !s.reduceMotion;
+                }
                 else if (row.act == 5)
                 {
                     char path[MAX_PATH * 2] = {};

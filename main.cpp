@@ -281,6 +281,7 @@ static void LoadSettings()
         else if (sscanf_s(line, "chatW=%d", &v) == 1) s.chatW = v;
         else if (sscanf_s(line, "chatH=%d", &v) == 1) s.chatH = v;
         else if (sscanf_s(line, "winPos=%d", &v) == 1) s.winPos = v != 0;
+        else if (sscanf_s(line, "reduceMotion=%d", &v) == 1) s.reduceMotion = v != 0;
         else if (sscanf_s(line, "winX=%d", &v) == 1) s.winX = v;
         else if (sscanf_s(line, "winY=%d", &v) == 1) s.winY = v;
         else if (strncmp(line, "effort:", 7) == 0)
@@ -307,9 +308,10 @@ static std::string SettingsText()
     const ui::Settings& s = ui::GetSettings();
     char head[1600];
     snprintf(head, sizeof(head),
-             "tool=%d\nopencodeModel=%s\nplanMode=%d\nskipPrompt=%d\nclaudeModel=%d\nclaudeModelId=%s\nclaudePerm=%d\nchatW=%d\nchatH=%d\nwinPos=%d\nwinX=%d\nwinY=%d\nfolder=%s\n",
+             "tool=%d\nopencodeModel=%s\nplanMode=%d\nskipPrompt=%d\nclaudeModel=%d\nclaudeModelId=%s\nclaudePerm=%d\nchatW=%d\nchatH=%d\nwinPos=%d\nwinX=%d\nwinY=%d\nreduceMotion=%d\nfolder=%s\n",
              s.tool, s.opencodeModel, s.planMode ? 1 : 0, s.skipPrompt ? 1 : 0, s.claudeModel,
-             s.claudeModelId, s.claudePerm, s.chatW, s.chatH, s.winPos ? 1 : 0, s.winX, s.winY, s.folder);
+             s.claudeModelId, s.claudePerm, s.chatW, s.chatH, s.winPos ? 1 : 0, s.winX, s.winY,
+             s.reduceMotion ? 1 : 0, s.folder);
     std::string out = head;
     for (const auto& e : s.efforts)
     {
@@ -883,6 +885,9 @@ static int Run()
 
     velo::Apply(velo::Preset::Mono);
     velo::ApplyToImGuiStyle();
+    // every animation in the ui reads this one flag, and the setting is the
+    // user's: snapped, or eased.
+    velo::theme().Animations = !ui::GetSettings().reduceMotion;
 
     if (!ui::GetSettings().folder[0])
     {

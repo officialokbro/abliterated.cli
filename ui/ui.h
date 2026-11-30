@@ -60,6 +60,8 @@ namespace ui
         // left. winPos says whether there is a position to trust yet.
         int  winX = 0, winY = 0;
         bool winPos = false;
+        // No easing anywhere: every animation lands on its end state at once.
+        bool reduceMotion = false;
         // Effort chosen per model, keyed "<agent>|<model id>" (e.g.
         // "opencode|opencode/big-pickle"), re-applied whenever that model is picked.
         std::vector<std::pair<std::string, std::string>> efforts;
