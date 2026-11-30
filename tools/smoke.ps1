@@ -1,12 +1,12 @@
-# tools/smoke.ps1 - drives the built app against a stub agent.
+# tools/smoke.ps1 - drives the built app against the stub agents.
 #
 #   powershell -ExecutionPolicy Bypass -File tools/smoke.ps1
 #
-# It compiles tools/stub/fake_claude.cs into a throwaway bin with the .NET
-# Framework's csc (no Visual Studio needed), launches the Release exe with
-# ABL_DATA_DIR pointed at a scratch folder and the stub first on PATH, clicks
-# Launch, types a prompt, and checks that the prompt reached the stub's stdin.
-# A screenshot of the chat lands in tools/out/chat.png.
+# Compiles both stubs (tools/stub/fake_claude.cs as claude.exe,
+# tools/stub/fake_acp.cs as opencode.exe) with the .NET Framework's csc, then
+# runs one pass per backend: launch the exe with ABL_DATA_DIR on a scratch
+# folder and the stubs first on PATH, click Launch, type a prompt, and check
+# that the prompt reached the agent's stdin. Screenshots land in tools/out.
 #
 # No API key, no npm install, and the real settings under %APPDATA% are not
 # touched: everything the run writes lives under tools/out.
@@ -88,75 +88,96 @@ function Key($vk) {
   Start-Sleep -Milliseconds 80
 }
 
-# ---- scratch folders: the stub, its log, the app's data, a folder to open
+# ---- the stubs, both in one bin so PATH serves claude and opencode
 $bin = Join-Path $Out "stub"
-$data = Join-Path $Out "data"
-$work = Join-Path $Out "work"
-foreach ($d in @($bin, $data, $work)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-
+New-Item -ItemType Directory -Force -Path $bin | Out-Null
 $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework\v4.0.30319\csc.exe" }
 if (-not (Test-Path $csc)) { Fail "no csc.exe in the .NET Framework folder" }
-$stub = Join-Path $bin "claude.exe"
-$src = Join-Path $here "stub\fake_claude.cs"
-& $csc /nologo /optimize /target:exe "/out:$stub" $src | Out-Null
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $stub)) { Fail "the stub did not compile" }
-Ok "stub compiled"
-$log = Join-Path $bin "prompts.log"
-Remove-Item $log -ErrorAction SilentlyContinue
+$built = 0
+foreach ($s in @(
+  @{ src = "fake_claude.cs"; exe = "claude.exe" },
+  @{ src = "fake_acp.cs";    exe = "opencode.exe" }
+)) {
+  & $csc /nologo /optimize /target:exe "/out:$(Join-Path $bin $s.exe)" (Join-Path $here ("stub\" + $s.src)) | Out-Null
+  if ($LASTEXITCODE -ne 0) { Fail ("the stub " + $s.src + " did not compile") }
+  $built++
+}
+Ok "stubs compiled: $built"
 
-# ---- settings the run starts from: the stub tool, the scratch folder
-$settings = @(
-  "tool=1", "opencodeModel=", "planMode=0", "skipPrompt=1", "claudeModel=0",
-  "claudeModelId=claude-opus-4-7", "claudePerm=0", "chatW=980", "chatH=740",
-  "folder=$work"
+# One backend per pass. tool is the launcher's card index: 0 opencode
+# (ACP), 1 claude (stream-json), 2 oh-my-pi (ACP, same driver).
+function RunPass($tool, $label, $prompt)
+{
+  $data = Join-Path $Out ("data-" + $label)
+  $work = Join-Path $Out ("work-" + $label)
+  foreach ($d in @($data, $work)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+  $settings = @(
+    "tool=$tool", "opencodeModel=", "planMode=0", "skipPrompt=1", "claudeModel=0",
+    "claudeModelId=claude-opus-4-7", "claudePerm=0", "chatW=980", "chatH=740",
+    "folder=$work"
 ) -join [char]13 + [char]10
-Set-Content -Path (Join-Path $data "settings.txt") -Value $settings -Encoding ASCII
+  Set-Content -Path (Join-Path $data "settings.txt") -Value $settings -Encoding ASCII
+  $log = Join-Path $bin "prompts.log"
+  Remove-Item $log -ErrorAction SilentlyContinue
 
 $env:ABL_DATA_DIR = $data
 $env:PATH = $bin + ";" + $env:PATH
-$p = Start-Process -FilePath $Exe -WorkingDirectory $work -PassThru
-$h = [IntPtr]::Zero
-for ($i = 0; $i -lt 100 -and $h -eq [IntPtr]::Zero; $i++) {
-  Start-Sleep -Milliseconds 100; $p.Refresh()
-  if ($p.HasExited) { Fail "the app exited at once (code $($p.ExitCode)) - another copy may be running" }
-  $h = $p.MainWindowHandle
-}
-if ($h -eq [IntPtr]::Zero) { Fail "no window after 10s" }
-
-try {
-  Start-Sleep -Milliseconds 900
-  $w0 = Width $h
-  Ok "launcher window $w0 px wide"
-  ClickRel $h 0.5 0.828
-  $w1 = $w0
-  for ($i = 0; $i -lt 60; $i++) {
-    Start-Sleep -Milliseconds 150
-    $w1 = Width $h
-    if ($w1 -gt $w0 + 100) { break }
+  # The previous pass may still be letting go of the single-instance mutex,
+  # so an immediate exit is retried instead of failing the run.
+  $h = [IntPtr]::Zero
+  $p = $null
+  for ($try = 1; $try -le 5; $try++) {
+    $p = Start-Process -FilePath $Exe -WorkingDirectory $work -PassThru
+    for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero -and -not $p.HasExited; $i++) {
+      Start-Sleep -Milliseconds 100; $p.Refresh()
+      $h = $p.MainWindowHandle
+    }
+    if (-not $p.HasExited) { break }
+    Write-Host ("      the app exited at once (code " + $p.ExitCode + "), retrying")
+    Start-Sleep -Milliseconds 700
   }
-  if ($w1 -le $w0 + 100) { Fail "the window did not grow into the chat ($w0 -> $w1)" }
-  Ok "chat opened, $w1 px wide"
-  Start-Sleep -Milliseconds 1500
+  if ($p.HasExited) { Fail "the app kept exiting at once - another copy may be running" }
+  if ($h -eq [IntPtr]::Zero) { Fail "no window after 4s" }
 
-  ClickRel $h 0.5 0.88
-  TypeText "smoke check"
-  Key 0x0D
-  Start-Sleep -Milliseconds 2500
+  try {
+    Start-Sleep -Milliseconds 900
+    $w0 = Width $h
+    Ok "[$label] launcher, $w0 px wide"
+    ClickRel $h 0.5 0.828
+    $w1 = $w0
+    for ($i = 0; $i -lt 60; $i++) {
+      Start-Sleep -Milliseconds 150
+      $w1 = Width $h
+      if ($w1 -gt $w0 + 100) { break }
+    }
+    if ($w1 -le $w0 + 100) { Fail "the window did not grow into the chat ($w0 -> $w1)" }
+    Ok "[$label] chat opened, $w1 px wide"
+    Start-Sleep -Milliseconds 1500
 
-  $shot = Join-Path $Out "chat.png"
-  Shot $h $shot
-  if (-not (Test-Path $shot)) { Fail "no screenshot" }
-  if ((Get-Item $shot).Length -lt 10000) { Fail "screenshot looks empty" }
-  Ok "screenshot at $shot"
+    ClickRel $h 0.5 0.88
+    TypeText $prompt
+    Key 0x0D
+    Start-Sleep -Milliseconds 2500
 
-  if (-not (Test-Path $log)) { Fail "the stub never got a prompt (no prompts.log)" }
+    $shot = Join-Path $Out ("chat-" + $label + ".png")
+    Shot $h $shot
+    if (-not (Test-Path $shot)) { Fail "no screenshot for $label" }
+    if ((Get-Item $shot).Length -lt 10000) { Fail "the screenshot for $label looks empty" }
+    Ok "[$label] screenshot at $shot"
+
+    if (-not (Test-Path $log)) { Fail "the $label agent never got a prompt" }
 $said = Get-Content -Raw $log
-  if ($said -notmatch "smoke check") { Fail "the prompt never reached the stub stdin" }
-  Ok "the prompt reached the stub through the app"
+    if ($said -notmatch [regex]::Escape($prompt)) { Fail "the prompt never reached the $label agent" }
+    Ok "[$label] the prompt reached the agent through the app"
+  }
+  finally {
+    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    Wait-Process -Id $p.Id -Timeout 10 -ErrorAction SilentlyContinue
+  }
+}
 
-  Write-Host "smoke passed" -ForegroundColor Green
-}
-finally {
-  if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-}
+RunPass 1 "claude" "smoke check"
+RunPass 0 "acp" "smoke check acp"
+
+Write-Host "smoke passed" -ForegroundColor Green

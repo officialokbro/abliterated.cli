@@ -107,13 +107,13 @@ no vcpkg, no cmake. dear imgui ships in-tree under `backend/imgui/`.
 
 ## test
 
-`tools/smoke.ps1` is the end-to-end check: it compiles `tools/stub/fake_claude.cs` (a stub `claude` that speaks the same stream-json protocol) with the .NET Framework's `csc`, launches the built exe with `ABL_DATA_DIR` pointed at a scratch folder and the stub first on `PATH`, clicks launch, types a prompt, and fails unless that prompt reached the stub's stdin. a screenshot of the chat lands in `tools/out/chat.png`.
+`tools/smoke.ps1` is the end-to-end check. it compiles both stubs with the .NET Framework's `csc` — `tools/stub/fake_claude.cs` as `claude.exe` (stream-json) and `tools/stub/fake_acp.cs` as `opencode.exe` (acp) — then runs one pass per backend: launch the built exe with `ABL_DATA_DIR` pointed at a scratch folder and the stubs first on `PATH`, click launch, type a prompt, and fail unless that prompt reached the agent's stdin. a screenshot of each chat lands in `tools/out/chat-claude.png` and `tools/out/chat-acp.png`.
 
 ```
 powershell -ExecutionPolicy Bypass -File tools/smoke.ps1
 ```
 
-no api key, no npm install, and nothing is written outside `tools/out`. the stub also answers `edit ...` with a tool call and a permission request, `fail ...` with a 403, and `slow ...` with a long turn, so the permission card, the error path and the queue can be driven by hand the same way.
+no api key, no npm install, and nothing is written outside `tools/out`. the stubs also answer `edit ...` with a tool call and a permission request, `fail ...` with a 403, and `slow ...` with a long turn, so the permission card, the error path and the queue can be driven by hand the same way.
 
 ## run
 
