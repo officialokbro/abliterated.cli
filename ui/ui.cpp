@@ -159,6 +159,13 @@ int  g_histPos = 0;                 // walking back through sent prompts
 std::string g_histDraft;            // the half-typed text the walk parked
 std::vector<chat::Attachment> g_histAtts;
 
+// Ctrl+K: one box over the chat for the few commands and every session.
+bool g_palOpen = false;
+bool g_palFocus = false;
+bool g_palNew = false;             // deferred: New chat, run next frame
+char g_palQuery[64] = {};
+int  g_palSel = 0, g_palTop = 0;
+
     // Inline rename in the chat list.
     std::string g_renameId;
     char        g_renameBuf[200] = "";
@@ -3665,6 +3672,162 @@ std::string g_resumeNext;
     }
 
     // ================================================================ chat view
+    // ================================================================ chat: palette
+    bool FoldHas(const std::string& hay, const std::string& needle)
+    {
+        if (needle.empty()) return true;
+        if (hay.size() < needle.size()) return false;
+        auto low = [](char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; };
+        for (size_t i = 0; i + needle.size() <= hay.size(); i++)
+        {
+            size_t j = 0;
+            while (j < needle.size() && low(hay[i + j]) == low(needle[j])) j++;
+            if (j == needle.size()) return true;
+        }
+        return false;
+    }
+
+    struct PalRow { int kind; int act; std::string id; std::string label; std::string sub; };
+
+    // Runs the row that was picked. Everything that swaps the chat state goes
+    // through a flag the next frame picks up: Start() recycles the history this
+    // frame is still holding.
+    void Palette(chat::State& st, float a)
+    {
+        if (!g_palOpen) return;
+        const Theme& t = theme();
+        std::string q = g_palQuery;
+
+        std::vector<PalRow> rows;
+        struct Act { int id; const char* label; const char* sub; };
+        const Act acts[] = {
+            { 0, "New chat", "start a fresh session" },
+            { 1, "Show chats", "the session list" },
+            { 2, "Show files", "the folder list" },
+            { 3, "Restart this chat", "start the cli again" },
+            { 4, "Stop this turn", "interrupt the agent" },
+        };
+        for (const Act& ac : acts)
+        {
+            if (ac.id == 4 && !st.busy) continue;
+            if (!FoldHas(ac.label, q)) continue;
+            rows.push_back({ 0, ac.id, std::string(), ac.label, ac.sub });
+        }
+        for (const chat::SessionInfo& h : st.history)
+        {
+            if (!FoldHas(h.title, q)) continue;
+            rows.push_back({ 1, 0, h.id, h.title.empty() ? std::string("(untitled)") : h.title, h.when });
+        }
+
+        const int maxRows = 8;
+        int n = (int)rows.size();
+        if (g_palSel >= n) g_palSel = n - 1;
+        if (g_palSel < 0) g_palSel = 0;
+        // One row is always kept, so "nothing matches" has somewhere to sit.
+        int shown = VMax(1, VMin(n, maxRows));
+        if (g_palSel < g_palTop) g_palTop = g_palSel;
+        if (g_palSel >= g_palTop + shown) g_palTop = g_palSel - shown + 1;
+        g_palTop = VMax(0, VMin(g_palTop, VMax(0, n - shown)));
+
+        const float w = 560.0f, inH = 46.0f, rh = 30.0f, footH = 26.0f;
+        ImVec2 disp = ImGui::GetIO().DisplaySize;
+        float h = inH + (float)shown * rh + footH;
+        float x0 = floorf((disp.x - w) * 0.5f), y0 = floorf(disp.y * 0.14f);
+
+        ImGui::SetNextWindowPos(ImVec2(x0, y0));
+        ImGui::SetNextWindowSize(ImVec2(w, h));
+        // It has to be the front window: the message list is a child window too
+        // and would otherwise be drawn over it.
+        ImGui::SetNextWindowFocus();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::Begin("##palette", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                     ImGuiWindowFlags_NoFocusOnAppearing);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), Fade(t.Section, a));
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), Fade(Lighten(t.Border, 0.2f), a));
+        dl->AddLine(ImVec2(x0 + 1.0f, y0 + inH), ImVec2(x0 + w - 1.0f, y0 + inH), Fade(t.Border, a));
+
+        ImGui::SetCursorScreenPos(ImVec2(x0 + 16.0f, y0 + 12.0f));
+        ImGui::SetNextItemWidth(w - 32.0f);
+        ImGui::PushFont(g_body, 15.5f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Fade(t.Text, a)));
+        ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImGui::ColorConvertU32ToFloat4(Fade(t.TextInactive, a)));
+        if (g_palFocus) { ImGui::SetKeyboardFocusHere(); g_palFocus = false; }
+        bool enter = ImGui::InputTextWithHint("##palq", "a chat, or a command", g_palQuery, sizeof(g_palQuery),
+                                              ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopStyleColor(3);
+        ImGui::PopFont();
+
+        int fire = -1;
+        for (int r = 0; r < shown; r++)
+        {
+            int k = g_palTop + r;
+            ImVec2 rmn(x0 + 1.0f, y0 + inH + r * rh), rmx(x0 + w - 1.0f, rmn.y + rh);
+            ImGui::SetCursorScreenPos(rmn);
+            ImGui::PushID(k);
+            ImGui::InvisibleButton("##palrow", ImVec2(rmx.x - rmn.x, rh));
+            if (ImGui::IsItemHovered() && (ImGui::GetIO().MouseDelta.x != 0.0f || ImGui::GetIO().MouseDelta.y != 0.0f))
+                g_palSel = k;
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) fire = k;
+            ImGui::PopID();
+            bool sel = (k == g_palSel);
+            if (sel)
+            {
+                dl->AddRectFilled(rmn, rmx, Fade(t.Element, a));
+                dl->AddRectFilled(rmn, ImVec2(rmn.x + 2.0f, rmx.y), Fade(t.Accent, a));
+            }
+            float cy = rmn.y + rh * 0.5f;
+            Text(dl, g_body, 13.5f, ImVec2(rmn.x + 14.0f, cy - 8.0f),
+                 Fade(sel ? t.Text : LerpCol(t.TextInactive, t.Text, 0.8f), a),
+                 Ellipsize(g_body, 13.5f, rows[k].label, w - 220.0f).c_str());
+            float sw = TextW(g_mono, 10.5f, rows[k].sub.c_str());
+            if (sw > 0.0f && rmn.x + 214.0f + sw < rmx.x)
+                Text(dl, g_mono, 10.5f, ImVec2(rmx.x - 14.0f - sw, cy - 6.0f), Fade(t.TextInactive, a * 0.8f),
+                     rows[k].sub.c_str());
+        }
+
+        if (n == 0)
+            Text(dl, g_body, 13.0f, ImVec2(x0 + 16.0f, y0 + inH + 10.0f), Fade(t.TextInactive, a), "nothing matches");
+
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && n) g_palSel = (g_palSel + 1) % n;
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && n) g_palSel = (g_palSel + n - 1) % n;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape)) g_palOpen = false;
+        // A click anywhere else puts it away, the way a menu would.
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            ImVec2 mp = ImGui::GetIO().MousePos;
+            if (mp.x < x0 || mp.x > x0 + w || mp.y < y0 || mp.y > y0 + h) g_palOpen = false;
+        }
+        if (enter && n) fire = g_palSel;
+
+        Text(dl, g_mono, 10.5f, ImVec2(x0 + 16.0f, y0 + h - 18.0f), Fade(t.TextInactive, a * 0.7f),
+             "up down move   enter run   esc close");
+        char cnt[32];
+        snprintf(cnt, sizeof(cnt), "%d", n);
+        Text(dl, g_mono, 10.5f, ImVec2(x0 + w - 16.0f - TextW(g_mono, 10.5f, cnt), y0 + h - 18.0f),
+             Fade(t.TextInactive, a * 0.7f), cnt);
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+
+        if (fire >= 0)
+        {
+            const PalRow row = rows[fire];
+            g_palOpen = false;
+            if (row.kind == 0)
+            {
+                if (row.act == 0) g_palNew = true;
+                else if (row.act == 1) g_sideTab = 1;
+                else if (row.act == 2) g_sideTab = 0;
+                else if (row.act == 3) { if (st.sessionId.empty()) g_palNew = true; else g_resumeNext = st.sessionId; }
+                else if (row.act == 4) chat::Interrupt();
+            }
+            else g_resumeNext = row.id;
+        }
+    }
     void ChatView(ImDrawList* dl, ImVec2 o, float W, float H, float a)
     {
         const Theme& t = theme();
@@ -3746,6 +3909,8 @@ std::string g_resumeNext;
         // A finished turn may have renamed or added a session.
         if (g_wasBusy && !st.busy) g_historyFor = -1;
         g_wasBusy = st.busy;
+
+        Palette(st, a);
     }
 
     // ================================================================ prompt
@@ -3903,11 +4068,25 @@ void ui::Draw()
 
     chat::Pump();
     SyncModels();
+    if (g_palNew)
+    {
+        g_palNew = false;
+        StartChat();
+    }
     if (!g_resumeNext.empty())
     {
         std::string id = g_resumeNext;
         g_resumeNext.clear();
         StartChat(id);
+    }
+    // Ctrl+K opens the palette; the chat has to be up for it to mean anything.
+    if (g_chatMode && ImGui::IsKeyPressed(ImGuiKey_K) && ImGui::GetIO().KeyCtrl)
+    {
+        g_palOpen = !g_palOpen;
+        g_palQuery[0] = 0;
+        g_palSel = g_palTop = 0;
+        g_palFocus = g_palOpen;
+        if (g_palOpen) EnsureHistory();
     }
 
 
