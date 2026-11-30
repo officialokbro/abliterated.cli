@@ -42,6 +42,23 @@ live model switching, live permission-mode switching, slash commands, and sessio
 
 attach images with **Ctrl+V** (clipboard, including Snipping Tool) or by **dragging image files** (png / jpg / jpeg / webp / gif) onto the window. attached images show as chips above the composer and are sent inline — claude as `image` content blocks, acp as `image` content blocks.
 
+images are re-encoded only when they have to be: the long side is capped at 1568 px and the payload at 4 MB (png, or jpeg when a png is still over), which is what the providers actually accept. the chip shows what goes up (`1568x1045 · 163 KB`). anything under both caps is passed through byte for byte. prompts have no length cap — paste a whole log if you want.
+
+## mcp servers
+
+claude reads its own config, as always. the acp tools (opencode, oh-my-pi) take their servers from `%LOCALAPPDATA%\abliterated.cli\mcp.json`, in the shape every other client already uses:
+
+```json
+{
+  "mcpServers": {
+    "fs":     { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users"] },
+    "remote": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ..." } }
+  }
+}
+```
+
+it is converted to acp's `mcpServers` array — `env` and `headers` objects become `{name, value}` lists — and handed to `session/new` (and `session/load` when resuming). entries without a `command` or `url` are skipped, and a file that will not parse says so in the chat instead of failing silently.
+
 ## build
 
 - windows 10 / 11

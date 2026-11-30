@@ -1010,6 +1010,112 @@ namespace chat
             }
         }
 
+        // ================================================================ mcp config
+        // ACP takes MCP servers per session, as an array the client builds:
+        //   [{name, command, args, env:[{name,value}]}, {name, url, headers:[...]}]
+        // The file keeps the shape every other tool already uses - an object of
+        // name -> {command,args,env} or {url,headers}, as in .mcp.json and
+        // claude_desktop_config.json - and is converted on the way out. Claude
+        // still needs none of this: its CLI reads its own config, which is why
+        // only the ACP side ever started with an empty list.
+        std::wstring McpConfigPath()
+        {
+            std::wstring dir;
+            AppFolder(dir);
+            return dir + L"\\mcp.json";
+        }
+
+        bool ReadSmallFile(const std::wstring& path, std::string& out)
+        {
+            FILE* f = nullptr;
+            if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+            fseek(f, 0, SEEK_END);
+            long n = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            if (n < 0 || n > 4 * 1024 * 1024) { fclose(f); return false; }
+            out.resize((size_t)n);
+            size_t rd = n > 0 ? fread(&out[0], 1, (size_t)n, f) : 0;
+            fclose(f);
+            out.resize(rd);
+            return rd == (size_t)n;
+        }
+
+        // {"a":"b"} -> [{"name":"a","value":"b"}]
+        std::string PairsJson(const json::Value& v)
+        {
+            std::string o = "[";
+            for (size_t i = 0; i < v.obj.size(); i++)
+            {
+                if (i) o += ',';
+                o += "{\"name\":" + json::Quote(v.obj[i].first) + ",\"value\":" + json::Quote(v.obj[i].second.Str()) + "}";
+            }
+            return o + "]";
+        }
+
+        std::string OneServerJson(const std::string& name, const json::Value& c)
+        {
+            std::string url = c["url"].Str();
+            if (!url.empty())
+            {
+                std::string o = "{\"name\":" + json::Quote(name) + ",\"url\":" + json::Quote(url);
+                if (!c["headers"].obj.empty()) o += ",\"headers\":" + PairsJson(c["headers"]);
+                return o + "}";
+            }
+            std::string cmd = c["command"].Str();
+            if (cmd.empty()) return std::string();
+            std::string o = "{\"name\":" + json::Quote(name) + ",\"command\":" + json::Quote(cmd) + ",\"args\":[";
+            for (size_t a = 0; a < c["args"].arr.size(); a++)
+            {
+                if (a) o += ',';
+                o += json::Quote(c["args"].arr[a].Str());
+            }
+            o += "]";
+            if (!c["env"].obj.empty()) o += ",\"env\":" + PairsJson(c["env"]);
+            return o + "}";
+        }
+
+        // The mcpServers array for session/new and session/load. Empty when the
+        // file is missing; a file that will not parse says so once, in the chat.
+        std::string McpServersJson()
+        {
+            std::string text;
+            if (!ReadSmallFile(McpConfigPath(), text) || text.empty()) return "[]";
+            if (text.size() >= 3 && (unsigned char)text[0] == 0xEF) text.erase(0, 3);   // BOM
+            json::Value doc = json::Parse(text);
+            if (doc.IsNull())
+            {
+                static bool said = false;
+                if (!said)
+                {
+                    said = true;
+                    Notice("mcp.json is not valid JSON, so no servers were passed to the agent", true);
+                }
+                return "[]";
+            }
+            const json::Value& list = doc["mcpServers"];
+            std::string o = "[";
+            bool first = true;
+            // Either the usual object, or an array of servers that carry "name".
+            for (size_t i = 0; i < list.obj.size(); i++)
+            {
+                std::string one = OneServerJson(list.obj[i].first, list.obj[i].second);
+                if (one.empty()) continue;
+                if (!first) o += ',';
+                first = false;
+                o += one;
+            }
+            for (size_t i = 0; i < list.arr.size(); i++)
+            {
+                const json::Value& c = list.arr[i];
+                std::string one = OneServerJson(c["name"].Str(), c);
+                if (one.empty()) continue;
+                if (!first) o += ',';
+                first = false;
+                o += one;
+            }
+            return o + "]";
+        }
+
         void HandleAcp(const json::Value& m)
         {
             const json::Value& method = m["method"];
@@ -1044,7 +1150,8 @@ namespace chat
                 if (rid == g_idInit)
                 {
                     g_canLoad = r["agentCapabilities"]["loadSession"].Truthy();
-                    std::string common = "\"cwd\":" + json::Quote(Narrow(g_opt.cwd)) + ",\"mcpServers\":[]";
+                    std::string common = "\"cwd\":" + json::Quote(Narrow(g_opt.cwd)) +
+                                         ",\"mcpServers\":" + McpServersJson();
                     if (!g_opt.resumeId.empty() && g_canLoad)
                     {
                         // The agent replays the session as updates before it answers.
