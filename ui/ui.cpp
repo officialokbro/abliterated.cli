@@ -389,6 +389,55 @@ std::string g_resumeNext;
         auto runFont = [&](int style) { return style == 1 ? bold : style == 2 ? g_mono : f; };
         auto runSize = [&](int style) { return style == 2 ? codeSize : size; };
 
+        // A word wider than the column - a long url, a sha, a base64 blob -
+        // can't be wrapped before it starts, and the ImGui wrapping that saves
+        // Wrapped() never runs on this path, so it drew straight off the right
+        // edge and the window cut it. Cut such a word into pieces that fit. A
+        // link keeps its whole url on every piece, so any of them opens the
+        // same page instead of only the first one.
+        {
+            std::vector<RichWord> flat;
+            for (const RichWord& w : words)
+            {
+                float ww = 0.0f;
+                for (const RichRun& r : w.runs) ww += TextW(runFont(r.style), runSize(r.style), r.text.c_str());
+                if (ww <= wrapW || wrapW <= 8.0f) { flat.push_back(w); continue; }
+                std::string url = w.link;
+                if (url.empty() && w.runs.size() == 1 && w.runs[0].style == 0) UrlAt(w.plain, url);
+                RichWord cur;
+                cur.link = url;
+                float cw = 0.0f;
+                auto flush = [&]() {
+                    if (cur.runs.empty()) return;
+                    flat.push_back(cur);
+                    cur = RichWord();
+                    cur.link = url;
+                    cw = 0.0f;
+                };
+                for (const RichRun& r : w.runs)
+                {
+                    ImFont* rf = runFont(r.style);
+                    float rs = runSize(r.style);
+                    for (size_t i = 0; i < r.text.size();)
+                    {
+                        size_t step = 1;
+                        while (i + step < r.text.size() && ((unsigned char)r.text[i + step] & 0xC0) == 0x80) step++;
+                        std::string ch = r.text.substr(i, step);
+                        float adv = TextW(rf, rs, ch.c_str());
+                        if (cw > 0.0f && cw + adv > wrapW) flush();
+                        if (cur.runs.empty() || cur.runs.back().style != r.style)
+                            cur.runs.push_back(RichRun{ std::string(), r.style });
+                        cur.runs.back().text += ch;
+                        cur.plain += ch;
+                        cw += adv;
+                        i += step;
+                    }
+                }
+                flush();
+            }
+            words.swap(flat);
+        }
+
         float x = 0.0f, y = 0.0f;
         for (const RichWord& w : words)
         {

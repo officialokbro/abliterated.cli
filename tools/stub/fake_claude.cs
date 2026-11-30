@@ -95,6 +95,8 @@ public class FakeClaude
 
             string prose = "Turn " + turn + " of the stub transcript. The queue drains one job at a time and hands the buffer straight to the next worker, so a full queue silently drops the tail. I would wrap the drain in a retry with a short sleep, keep the backoff small so the test suite stays fast, and log a line when the retry fires so the drop is visible in telemetry. The `drain_workers` flag takes **three** retries before the queue clears, and the **`timeout_ms`** value is in milliseconds. See https://example.com/docs/drain for the retry notes, or www.example.org/queue for the older write-up. The [queue notes](https://example.com/docs/queue) cover the rest, and a plain [bracket] stays plain.";
 
+            if (line.Contains("long"))
+                prose += " https://example.com/" + new string('x', 220) + " end of the long token.";
             bool interrupted = false;
             if (slow)
             {
