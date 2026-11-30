@@ -1534,7 +1534,9 @@ std::string g_resumeNext;
         ImGui::SetCursorScreenPos(p);
         ImGui::InvisibleButton("##hdr", ImVec2(w, headH));
         bool hov = ImGui::IsItemHovered();
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) b.expanded = !b.expanded;
+        // A card that is still asking cannot be folded: folding it hides the
+        // only Allow button there is, and the question looks stuck.
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !pending) b.expanded = !b.expanded;
         float hot = Anim(ImGui::GetID("##hot"), hov ? 1.0f : 0.0f, 16.0f);
         float ex = Anim(ImGui::GetID("##ex"), b.expanded ? 1.0f : 0.0f, 14.0f);
 
@@ -1608,11 +1610,15 @@ std::string g_resumeNext;
             Text(dl, g_mono, 11.0f, ImVec2(chevX - 10.0f - tagW + 6.0f, sc.y - 6.0f),
                  Fade(b.perm == chat::Perm::Denied ? t.Risky : t.TextInactive, a), tag);
 
-        // Chevron: right when closed, down when open.
-        float ang = ex * 1.5707963f;
-        auto R = [&](float lx, float ly) { return ImVec2(chevX + lx * cosf(ang) - ly * sinf(ang), sc.y + lx * sinf(ang) + ly * cosf(ang)); };
-        dl->AddLine(R(-2.5f, -4.5f), R(2.5f, 0.0f), Fade(t.TextInactive, a), 1.3f);
-        dl->AddLine(R(2.5f, 0.0f), R(-2.5f, 4.5f), Fade(t.TextInactive, a), 1.3f);
+        // Chevron: right when closed, down when open, and gone while the card is
+        // asking - there is nothing to open or close until the answer is in.
+        if (!pending)
+        {
+            float ang = ex * 1.5707963f;
+            auto R = [&](float lx, float ly) { return ImVec2(chevX + lx * cosf(ang) - ly * sinf(ang), sc.y + lx * sinf(ang) + ly * cosf(ang)); };
+            dl->AddLine(R(-2.5f, -4.5f), R(2.5f, 0.0f), Fade(t.TextInactive, a), 1.3f);
+            dl->AddLine(R(2.5f, 0.0f), R(-2.5f, 4.5f), Fade(t.TextInactive, a), 1.3f);
+        }
 
         // Body, revealed as the card opens.
         if (ex > 0.01f)
