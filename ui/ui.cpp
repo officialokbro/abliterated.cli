@@ -162,6 +162,9 @@ namespace
 
     // Slash-command popup.
     int  g_slashSel = 0, g_slashTop = 0;
+    // Set by whatever consumes Escape this frame, so the global shortcut at the
+    // end of Draw() does not also take the turn down.
+    bool g_escTaken = false;
     bool g_slashDismissed = false;
 
     // Sidebar: 0 = files, 1 = chats.
@@ -2049,7 +2052,7 @@ namespace
         {
             if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))   g_slashSel--;
             if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) g_slashSel++;
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape))    g_slashDismissed = true;
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape))  { g_slashDismissed = true; g_escTaken = true; }
             g_slashSel = VMax(0, VMin((int)matches.size() - 1, g_slashSel));
         }
         else
@@ -2124,7 +2127,7 @@ namespace
             dl->AddLine(ImVec2(c.x - 4.5f, c.y - 1.5f), ImVec2(c.x, c.y - 6.0f), ic, 1.6f);
             dl->AddLine(ImVec2(c.x + 4.5f, c.y - 1.5f), ImVec2(c.x, c.y - 6.0f), ic, 1.6f);
         }
-        const char* keys = busy ? "ctrl+enter queue" : "enter send   ctrl+enter queue";
+        const char* keys = busy ? "esc to stop   ctrl+enter queue" : "enter send   ctrl+enter queue";
         float kw = TextW(g_mono, 10.5f, keys);
         if (smn.x - 14.0f - kw > px + 6.0f)
             Text(dl, g_mono, 10.5f, ImVec2(smn.x - 14.0f - kw, fy + 15.0f), Fade(t.TextInactive, a * 0.7f), keys);
@@ -2137,7 +2140,11 @@ namespace
             while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r' || msg.back() == ' ')) msg.pop_back();
         }
 
-        if (busy && clicked) chat::Interrupt();
+        if (busy && clicked)
+        {
+            chat::Interrupt();
+            g_focusInput = true;  // the click took focus off the input
+        }
         else if (ctrlEnter && canType && hasContent)
         {
             // Queue while the agent works (or is still starting); send at once otherwise.
@@ -2435,6 +2442,7 @@ namespace
                 bool commit = ImGui::InputText("##rename", g_renameBuf, sizeof(g_renameBuf),
                                                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
                 bool esc = ImGui::IsKeyPressed(ImGuiKey_Escape) && (ImGui::IsItemActive() || ImGui::IsItemDeactivated());
+                if (esc) g_escTaken = true;
                 bool left = ImGui::IsItemDeactivated();
                 ImGui::PopFont();
                 ImGui::PopStyleVar(3);
@@ -2818,7 +2826,7 @@ namespace
         bool cancel = WipeButton("##cancel", c0, c1, "Cancel", a3, false, Glyph::None, false, 13.5f) && live;
         bool go = WipeButton("##go", l0, l1, "Launch", a3, true, Glyph::None, true, 13.5f) && live;
 
-        if (live && ImGui::IsKeyPressed(ImGuiKey_Escape)) cancel = true;
+        if (live && ImGui::IsKeyPressed(ImGuiKey_Escape)) { cancel = true; g_escTaken = true; }
         if (live && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))) go = true;
 
         if (cancel) { g_promptOpen = false; SetStatus(false, "cancelled"); }
@@ -2871,6 +2879,7 @@ void ui::WindowSize(float* w, float* h)
 
 void ui::Draw()
 {
+    g_escTaken = false;
     if (g_boot < 0.0)
     {
         g_boot = ImGui::GetTime();
@@ -2949,6 +2958,30 @@ void ui::Draw()
     ImGui::PopStyleVar(3);
 
     Prompt();
+
+    // ---- shortcuts. Esc takes a running turn down; Ctrl+N starts a new chat;
+    // Ctrl+1 / Ctrl+2 pick a sidebar tab. Everything else that already claimed
+    // Escape this frame (the slash list, a rename field, the launch prompt) set
+    // g_escTaken, so one press never does two things.
+    if (!g_escTaken && !g_promptOpen && ImGui::IsKeyPressed(ImGuiKey_Escape) && chat::Get().busy)
+    {
+        chat::Interrupt();
+        // The composer's field gives up focus when it sees Escape; take it back
+        // so the next keystroke still lands in the draft.
+        g_focusInput = true;
+    }
+
+    // A new chat throws the draft away, so only when there is none, and never
+    // while a rename field is up.
+    if (g_chatMode && !g_promptOpen && g_input.empty() && g_renameId.empty() && io.KeyCtrl &&
+        ImGui::IsKeyPressed(ImGuiKey_N, false))
+        StartChat();
+    // Tab switching never touches the draft, so it works while typing too.
+    if (g_chatMode && !g_promptOpen && io.KeyCtrl)
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_1, false)) g_sideTab = 0;
+        if (ImGui::IsKeyPressed(ImGuiKey_2, false)) g_sideTab = 1;
+    }
 }
 
 void ui::OnFilesDropped(const std::vector<std::wstring>& paths)
