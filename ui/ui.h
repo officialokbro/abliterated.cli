@@ -34,6 +34,10 @@ namespace ui
         bool skipPrompt = false;      // "don't ask again" on the star / follow prompt
         char folder[520] = "";        // working folder for either tool (UTF-8)
         int  claudeModel = 0;         // index into chat::ClaudeModels()
+        // The same pick as a value ("opus", "sonnet", a full id). The list is
+        // whatever the installed CLI serves, so the index alone can't be
+        // trusted across versions; this is what gets matched on load.
+        char claudeModelId[80] = "";
         // Claude's permission policy: 0 ask, 1 auto-accept edits, 2 skip
         // everything. A launch flag, not a live switch — the CLI can't leave
         // bypass once it started in it.

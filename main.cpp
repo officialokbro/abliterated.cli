@@ -267,6 +267,7 @@ static void LoadSettings()
         else if (strncmp(line, "opencodeModel=", 14) == 0) snprintf(s.opencodeModel, sizeof(s.opencodeModel), "%s", line + 14);
         else if (sscanf_s(line, "planMode=%d", &v) == 1) s.planMode = v != 0;
         else if (sscanf_s(line, "claudeModel=%d", &v) == 1) s.claudeModel = v;
+        else if (strncmp(line, "claudeModelId=", 14) == 0) snprintf(s.claudeModelId, sizeof(s.claudeModelId), "%s", line + 14);
         // acceptEdits= (the old flag) is deliberately not read: every build
         // before this one passed --dangerously-skip-permissions whatever it said,
         // and "skip all" is what the struct defaults to, so an upgrade keeps the
@@ -283,6 +284,14 @@ static void LoadSettings()
         }
     }
     fclose(f);
+    // The model is matched by value: the list is whatever the installed CLI
+    // reports, so the saved index alone can't survive a CLI upgrade.
+    if (s.claudeModelId[0])
+    {
+        const auto& cm = chat::ClaudeModels();
+        for (size_t i = 0; i < cm.size(); i++)
+            if (cm[i].value == s.claudeModelId) { s.claudeModel = (int)i; break; }
+    }
 }
 
 // The file's whole contents, so a save can tell whether anything moved.
@@ -291,9 +300,9 @@ static std::string SettingsText()
     const ui::Settings& s = ui::GetSettings();
     char head[1600];
     snprintf(head, sizeof(head),
-             "tool=%d\nopencodeModel=%s\nplanMode=%d\nskipPrompt=%d\nclaudeModel=%d\nclaudePerm=%d\nchatW=%d\nchatH=%d\nfolder=%s\n",
+             "tool=%d\nopencodeModel=%s\nplanMode=%d\nskipPrompt=%d\nclaudeModel=%d\nclaudeModelId=%s\nclaudePerm=%d\nchatW=%d\nchatH=%d\nfolder=%s\n",
              s.tool, s.opencodeModel, s.planMode ? 1 : 0, s.skipPrompt ? 1 : 0, s.claudeModel,
-             s.claudePerm, s.chatW, s.chatH, s.folder);
+             s.claudeModelId, s.claudePerm, s.chatW, s.chatH, s.folder);
     std::string out = head;
     for (const auto& e : s.efforts)
     {

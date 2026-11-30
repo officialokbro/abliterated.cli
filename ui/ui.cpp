@@ -336,7 +336,9 @@ namespace
         if (opt.backend == chat::Backend::Claude)
         {
             const auto& cm = chat::ClaudeModels();
-            opt.model = cm[(size_t)VMax(0, VMin(g_set.claudeModel, (int)cm.size() - 1))].value;
+            g_set.claudeModel = VMax(0, VMin(g_set.claudeModel, (int)cm.size() - 1));
+            opt.model = cm[(size_t)g_set.claudeModel].value;
+            snprintf(g_set.claudeModelId, sizeof(g_set.claudeModelId), "%s", opt.model.c_str());
             opt.mode = kClaudePermModes[VMax(0, VMin(g_set.claudePerm, 2))];
         }
         else if (opt.backend == chat::Backend::OpenCode)
@@ -370,7 +372,12 @@ namespace
         if (b == chat::Backend::Claude)
         {
             const auto& cm = chat::ClaudeModels();
-            for (size_t i = 0; i < cm.size(); i++) if (cm[i].value == value) g_set.claudeModel = (int)i;
+            for (size_t i = 0; i < cm.size(); i++)
+                if (cm[i].value == value)
+                {
+                    g_set.claudeModel = (int)i;
+                    snprintf(g_set.claudeModelId, sizeof(g_set.claudeModelId), "%s", value.c_str());
+                }
         }
         else if (b == chat::Backend::OpenCode)
             snprintf(g_set.opencodeModel, sizeof(g_set.opencodeModel), "%s", value.c_str());

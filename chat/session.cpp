@@ -249,6 +249,75 @@ namespace chat
             b.summary = FirstLine(b.summary);
         }
 
+        // %LOCALAPPDATA%\abliterated.cli — the app's own folder.
+        bool AppFolder(std::wstring& dir)
+        {
+            PWSTR appData = nullptr;
+            if (FAILED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &appData)) || !appData)
+                return false;
+            dir = appData;
+            ::CoTaskMemFree(appData);
+            dir += L"\\abliterated.cli";
+            ::CreateDirectoryW(dir.c_str(), nullptr);
+            return true;
+        }
+
+        // The catalogue the CLI actually serves, as its initialize reply reports
+        // it: value is what --model takes, displayName is the CLI's own label.
+        // Cached so the launcher's dropdown is right before any session starts;
+        // the fallback is only what a first run shows.
+        std::vector<Choice> g_liveModels;
+        bool g_liveModelsLoaded = false;
+
+        void LoadModelCache()
+        {
+            g_liveModelsLoaded = true;
+            std::wstring dir;
+            if (!AppFolder(dir)) return;
+            FILE* f = nullptr;
+            if (_wfopen_s(&f, (dir + L"\\claude-models.txt").c_str(), L"rb") != 0 || !f) return;
+            char line[512];
+            while (fgets(line, sizeof(line), f))
+            {
+                size_t n = strlen(line);
+                while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+                char* tab = strchr(line, '\t');
+                if (!tab || tab == line || !tab[1]) continue;
+                g_liveModels.push_back({ std::string(line, (size_t)(tab - line)), std::string(tab + 1) });
+            }
+            fclose(f);
+        }
+
+        void SaveModelCache()
+        {
+            std::wstring dir;
+            if (!AppFolder(dir)) return;
+            FILE* f = nullptr;
+            if (_wfopen_s(&f, (dir + L"\\claude-models.txt").c_str(), L"wb") != 0 || !f) return;
+            for (const auto& c : g_liveModels) fprintf(f, "%s\t%s\n", c.value.c_str(), c.name.c_str());
+            fclose(f);
+        }
+
+        bool SameModels(const std::vector<Choice>& a, const std::vector<Choice>& b)
+        {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); i++)
+                if (a[i].value != b[i].value || a[i].name != b[i].name) return false;
+            return true;
+        }
+
+        const std::vector<Choice>& ModelsImpl()
+        {
+            if (!g_liveModelsLoaded) LoadModelCache();
+            static const std::vector<Choice> fallback = {
+                { "default", "Default" },
+                { "opus",    "Opus" },
+                { "sonnet",  "Sonnet" },
+                { "haiku",   "Haiku" },
+            };
+            return g_liveModels.empty() ? fallback : g_liveModels;
+        }
+
         void HandleClaude(const json::Value& m)
         {
             const std::string& type = m["type"].Str();
@@ -267,6 +336,23 @@ namespace chat
                         g_s.commands.clear();
                         for (const auto& c : r["response"]["commands"].arr)
                             g_s.commands.push_back({ c["name"].Str(), c["description"].Str(), c["argumentHint"].Str() });
+                        // The model list lives here too; it is the same array
+                        // the CLI's own /model picker shows.
+                        std::vector<Choice> live;
+                        for (const auto& c : r["response"]["models"].arr)
+                        {
+                            std::string v = c["value"].Str();
+                            if (v.empty()) continue;
+                            std::string d = c["displayName"].Str();
+                            live.push_back({ v, d.empty() ? v : d });
+                        }
+                        if (!live.empty() && !SameModels(live, g_liveModels))
+                        {
+                            g_liveModels = live;
+                            g_liveModelsLoaded = true;
+                            SaveModelCache();
+                            g_s.models = g_liveModels;
+                        }
                     }
                     else Notice("claude rejected the session setup: " + r["error"].Str(), true);
                 }
@@ -1415,18 +1501,9 @@ namespace chat
         return b == Backend::Claude ? L"claude" : b == Backend::OpenCode ? L"opencode" : L"omp";
     }
 
-    const std::vector<Choice>& ClaudeModels()
-    {
-        static const std::vector<Choice> list = {
-            { "claude-opus-4-7",   "Opus 4.7" },
-            { "claude-opus-4-6",   "Opus 4.6" },
-            { "claude-opus-4-5",   "Opus 4.5" },
-            { "claude-sonnet-4-6", "Sonnet 4.6" },
-            { "claude-sonnet-4-5", "Sonnet 4.5" },
-            { "claude-haiku-4-5",  "Haiku 4.5" },
-        };
-        return list;
-    }
+    // The installed CLI's own model list, cached from the last session's
+    // initialize reply; see ModelsImpl.
+    const std::vector<Choice>& ClaudeModels() { return ModelsImpl(); }
 
     // No bypass mode: every tool the agent runs either asks, or is an edit the
     // user chose to auto-accept.
@@ -1493,7 +1570,7 @@ namespace chat
             }
             args += L" --effort max";
             if (haveJb) args += L" --append-system-prompt-file \"" + jb.combined + L"\"";
-            if (!model.empty()) args += L" --model " + W(model);
+            if (!model.empty() && model != "default") args += L" --model " + W(model);
             if (!resume.empty()) args += L" --resume " + W(resume);
             args += L" --input-format stream-json";
         }
