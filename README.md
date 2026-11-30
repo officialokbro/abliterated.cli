@@ -55,7 +55,7 @@ the transcript is the agent's transcript, not a transcript of its stdout: thinki
 - **copy** — the `copy` chip on a row puts that message on the clipboard, tool output included.
 - **filters** — `ctrl+f` filters the transcript to the turns that mention a word; the fields on the files and chats tabs filter those lists the same way, and `enter` in the chats filter looks inside the transcripts, so a chat can be found by what was said in it and not only by its title.
 - **queue** — `ctrl+enter` queues a message while a turn is running. queued messages sit above the composer with an `x` on each.
-- **files** — click a file to drop an `@path` into the draft; hover a row for `open` (default app) and `copy` (its full path). typing `@` in the composer searches the folder for you.
+- **files** — click a file to drop an `@path` into the draft; hover a row for `open` (default app) and `copy` (its full path); right-click one for the same pair plus `copy name`, `mention in the composer` and `reveal in explorer`, or `open folder` on a directory. typing `@` in the composer searches the folder for you.
 - **inline styling** — `**bold**` and ```code``` in a reply are drawn as intended: the word goes semibold, a code span keeps the mono face on its chip, and the markers never show up as characters.
 - **history** — `up` walks back through the prompts this chat already sent, attachments and all; `down` walks forward again and, past the newest one, puts back the half-typed text it parked.
 - **palette** — `ctrl+k` over the chat lists what it can do (new chat, either list, restart, stop the turn) and every session this folder has. type to filter, `up`/`down` and `enter` to run one, `esc` or a click outside to put it away.

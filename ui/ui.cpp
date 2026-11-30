@@ -197,6 +197,12 @@ int  g_palSel = 0, g_palTop = 0;
         std::vector<FileNode> kids;
     };
     int      g_sideTab = 0;
+    // A right-click on a file row: the path it belongs to, where the menu
+    // opened, and whether it is a folder. The menu itself is drawn by the
+    // files pane, after the tree, so it sits above the scroll region.
+    std::wstring g_menuPath;
+    ImVec2   g_menuAt(0.0f, 0.0f);
+    bool     g_menuReq = false, g_menuDir = false;
     // The file tree's filter. When it holds anything the tree is replaced by a
     // flat list of paths that match, searched from the disk once per edit.
     char     g_fileQuery[64] = "";
@@ -3074,6 +3080,12 @@ std::string g_resumeNext;
             ImGui::InvisibleButton("##row", ImVec2(w, rh));
             bool hov = ImGui::IsItemHovered();
             bool clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+            {
+                g_menuPath = k.path; g_menuDir = k.dir;
+                g_menuAt = ImGui::GetIO().MousePos;
+                g_menuReq = true;
+            }
             float hot = Anim(ImGui::GetID("##hot"), hov ? 1.0f : 0.0f, 20.0f);
             if (hot > 0.01f) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rh), Fade(t.ElementHover, a * hot));
 
@@ -3350,6 +3362,54 @@ std::string g_resumeNext;
         }
         ImGui::Dummy(ImVec2(w, 8.0f));
         EndScroll();
+
+        // The right-click menu: what the row is, for the clipboard or for the
+        // folder itself. Opened after the tree so its ID is the pane's, not
+        // the row's, and drawn last so nothing in the scroll region covers it.
+        if (g_menuReq)
+        {
+            g_menuReq = false;
+            ImGui::SetNextWindowPos(g_menuAt);
+            ImGui::OpenPopup("##filerowmenu");
+        }
+        // The app paints its own backgrounds, so ImGui's window colours are
+        // transparent: a stock popup would let the tree show through it.
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, Fade(t.Section, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, Fade(t.Border, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 3.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
+        if (ImGui::BeginPopup("##filerowmenu"))
+        {
+            std::wstring name = g_menuPath;
+            size_t slash = name.find_last_of(L"\\/");
+            if (slash != std::wstring::npos) name = name.substr(slash + 1);
+            if (ImGui::Selectable("copy path")) ImGui::SetClipboardText(Narrow(g_menuPath).c_str());
+            if (ImGui::Selectable("copy name")) ImGui::SetClipboardText(Narrow(name).c_str());
+            if (!g_menuDir && ImGui::Selectable("mention in the composer"))
+            {
+                std::wstring rel = g_menuPath.size() > root.size() ? g_menuPath.substr(root.size()) : g_menuPath;
+                while (!rel.empty() && (rel[0] == L'\\' || rel[0] == L'/')) rel.erase(0, 1);
+                for (auto& ch : rel) if (ch == L'\\') ch = L'/';
+                Mention(Narrow(rel));
+            }
+            ImGui::Separator();
+            if (ImGui::Selectable(g_menuDir ? "open folder" : "open with default app"))
+                ::ShellExecuteW(nullptr, L"open", g_menuPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            if (ImGui::Selectable("reveal in explorer"))
+            {
+                if (g_menuDir)
+                    ::ShellExecuteW(nullptr, L"open", g_menuPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                else
+                {
+                    std::wstring arg = L"/select,\"" + g_menuPath + L"\"";
+                    ::ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+                }
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleVar(3);
+        ImGui::PopStyleColor(2);
     }
 
     // Chats sort into five buckets by when they were last touched. Returns the
