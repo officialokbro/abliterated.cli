@@ -1060,6 +1060,97 @@ namespace
         return h;
     }
 
+    struct DiffRow { int kind; std::string text; };   // -1 gone, 0 same, 1 new
+
+    // Line diff for an edit: matching lines are context, the rest are shown
+    // as removed and added. A big pair of blocks gives up on the O(n*m)
+    // table and is shown as one removal followed by one addition.
+    void DiffRows(const std::string& before, const std::string& after, std::vector<DiffRow>& out)
+    {
+        auto split = [](const std::string& s) {
+            std::vector<std::string> v;
+            size_t i = 0;
+            while (i <= s.size())
+            {
+                size_t j = s.find('\n', i);
+                if (j == std::string::npos) j = s.size();
+                v.push_back(s.substr(i, j - i));
+                i = j + 1;
+            }
+            if (!v.empty() && v.back().empty()) v.pop_back();
+            return v;
+        };
+        std::vector<std::string> A = split(before), B = split(after);
+        while (!A.empty() && !B.empty() && A.back() == B.back()) { A.pop_back(); B.pop_back(); }
+        size_t lead = 0;
+        while (lead < A.size() && lead < B.size() && A[lead] == B[lead]) lead++;
+        const size_t n = A.size() - lead, m = B.size() - lead;
+        for (size_t i = 0; i < lead; i++) out.push_back({ 0, A[i] });
+        if (n * m > 20000 || n > 400 || m > 400)
+        {
+            for (size_t i = lead; i < A.size(); i++) out.push_back({ -1, A[i] });
+            for (size_t j = lead; j < B.size(); j++) out.push_back({ 1, B[j] });
+            return;
+        }
+        const size_t W = m + 1;
+        std::vector<int> L((n + 1) * W, 0);
+        for (size_t i = n; i-- > 0;)
+            for (size_t j = m; j-- > 0;)
+                L[i * W + j] = A[lead + i] == B[lead + j] ? L[(i + 1) * W + j + 1] + 1
+                                                         : VMax(L[(i + 1) * W + j], L[i * W + j + 1]);
+        size_t i = 0, j = 0;
+        while (i < n || j < m)
+        {
+            if (i < n && j < m && A[lead + i] == B[lead + j])
+            {
+                out.push_back({ 0, A[lead + i] });
+                i++; j++;
+            }
+            // Ties go to the removal, so a rewritten block shows the old
+            // lines first and then the new ones.
+            else if (j < m && (i == n || L[i * W + j + 1] > L[(i + 1) * W + j]))
+                out.push_back({ 1, B[lead + j++] });
+            else
+                out.push_back({ -1, A[lead + i++] });
+        }
+    }
+
+    // Draws the rows and returns the height they took. Rows past the cap are
+    // summed up in one dim line instead of scrolling inside the card.
+    float DiffView(ImDrawList* dl, ImVec2 p, float w, const std::vector<DiffRow>& rows, float a, float alpha)
+    {
+        const Theme& t = theme();
+        const float lineH = 16.5f, maxH = 260.0f, pad = 12.0f;
+        int fit = (int)(maxH / lineH);
+        int shown = VMin((int)rows.size(), fit);
+        bool more = shown < (int)rows.size();
+        if (more) shown--;
+        float y = p.y;
+        ImU32 addC = Fade(IM_COL32(122, 208, 143, 255), alpha);
+        ImU32 delC = Fade(IM_COL32(226, 116, 116, 255), alpha);
+        for (int k = 0; k < shown; k++)
+        {
+            const DiffRow& r = rows[k];
+            ImU32 c = r.kind > 0 ? addC : r.kind < 0 ? delC : Fade(t.TextInactive, alpha);
+            if (r.kind != 0)
+                dl->AddRectFilled(ImVec2(p.x - 6.0f, y), ImVec2(p.x + w + 6.0f, y + lineH),
+                                  Fade(r.kind > 0 ? IM_COL32(122, 208, 143, 255) : IM_COL32(226, 116, 116, 255),
+                                       alpha * 0.10f));
+            Text(dl, g_mono, 11.5f, ImVec2(p.x + 2.0f, y + 2.0f), c, r.kind > 0 ? "+" : r.kind < 0 ? "-" : " ");
+            Text(dl, g_mono, 11.5f, ImVec2(p.x + 14.0f, y + 2.0f), c,
+                 Ellipsize(g_mono, 11.5f, r.text, w - 18.0f).c_str());
+            y += lineH;
+        }
+        if (more)
+        {
+            char buf[64];
+            snprintf(buf, sizeof(buf), "%d more line%s", (int)rows.size() - shown, rows.size() - shown == 1 ? "" : "s");
+            Text(dl, g_mono, 11.0f, ImVec2(p.x + 14.0f, y + 2.0f), Fade(t.TextInactive, alpha * 0.8f), buf);
+            y += lineH;
+        }
+        (void)pad;
+        return y - p.y;
+    }
     float ToolCard(ImDrawList* dl, ImVec2 p, float w, chat::Block& b, float a, ImGuiID id)
     {
         const Theme& t = theme();
@@ -1080,6 +1171,11 @@ namespace
         float innerW = w - pad * 2.0f;
         std::string detail = b.detail.empty() ? b.summary : b.detail;
         float dh = detail.empty() ? 0.0f : g_mono->CalcTextSizeA(csz, FLT_MAX, innerW, detail.c_str()).y;
+        // An edit or a write is shown as its diff, under the file name.
+        std::vector<DiffRow> drows;
+        if (!b.diffNew.empty() || !b.diffOld.empty()) DiffRows(b.diffOld, b.diffNew, drows);
+        const float dlh = 16.5f;
+        float difH = drows.empty() ? 0.0f : VMin((float)drows.size(), floorf(260.0f / dlh)) * dlh;
         float rh = b.result.empty() ? 0.0f : g_mono->CalcTextSizeA(csz, FLT_MAX, innerW, b.result.c_str()).y;
         const float maxPart = 260.0f;
         dh = VMin(dh, maxPart); rh = VMin(rh, maxPart);
@@ -1101,7 +1197,8 @@ namespace
             }
         }
         float permH = pending ? 78.0f + (float)(permRows - 1) * 36.0f : 0.0f;
-        float bodyH = pad + (dh > 0 ? dh + 10.0f : 0.0f) + (rh > 0 ? 16.0f + rh + 10.0f : 0.0f) + permH;
+        float bodyH = pad + (dh > 0 ? dh + 10.0f : 0.0f) + (difH > 0 ? difH + 10.0f : 0.0f) +
+                       (rh > 0 ? 16.0f + rh + 10.0f : 0.0f) + permH;
         float h = headH + bodyH * EaseF(Ease::OutCubic, ex);
 
         ImVec2 mn = p, mx(p.x + w, p.y + h);
@@ -1153,6 +1250,13 @@ namespace
                 Wrapped(dl, g_mono, csz, ImVec2(mn.x + pad, by), innerW, Fade(t.TextInactive, ba), detail.c_str());
                 dl->PopClipRect();
                 by += dh + 10.0f;
+            }
+            if (difH > 0)
+            {
+                dl->PushClipRect(ImVec2(mn.x, by), ImVec2(mx.x, by + difH), true);
+                DiffView(dl, ImVec2(mn.x + pad + 6.0f, by), innerW - 12.0f, drows, a, ba);
+                dl->PopClipRect();
+                by += difH + 10.0f;
             }
             if (rh > 0)
             {

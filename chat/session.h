@@ -52,6 +52,9 @@ namespace chat
         std::string text;
         // Tool
         std::string toolId, toolName, summary, detail, result;
+        // A file change the tool made: the card draws this as a diff, so an
+        // edit reads as red and green lines instead of a wall of JSON.
+        std::string diffOld, diffNew;
         bool done = false, error = false;
         // Permission request attached to this tool call, if any.
         Perm perm = Perm::None;

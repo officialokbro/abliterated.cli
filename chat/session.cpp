@@ -246,9 +246,23 @@ namespace chat
             {
                 const std::string& path = in["file_path"].IsString() ? in["file_path"].Str() : in["notebook_path"].Str();
                 b.summary = BaseName(path);
-                if (n == "Write")      b.detail = path + "\n\n" + Clip(in["content"].Str(), 2400);
-                else if (n == "Edit")  b.detail = path + "\n\n- " + Clip(in["old_string"].Str(), 1200) + "\n+ " + Clip(in["new_string"].Str(), 1200);
-                else                   b.detail = path;
+                b.detail = path;
+                if (n == "Write")      b.diffNew = Clip(in["content"].Str(), 8000);
+                else if (n == "Edit")
+                {
+                    b.diffOld = Clip(in["old_string"].Str(), 8000);
+                    b.diffNew = Clip(in["new_string"].Str(), 8000);
+                }
+                else if (n == "MultiEdit")
+                {
+                    for (const auto& e : in["edits"].arr)
+                    {
+                        if (!b.diffOld.empty()) b.diffOld += "\n";
+                        b.diffOld += Clip(e["old_string"].Str(), 4000);
+                        if (!b.diffNew.empty()) b.diffNew += "\n";
+                        b.diffNew += Clip(e["new_string"].Str(), 4000);
+                    }
+                }
             }
             else if (n == "Glob" || n == "Grep") { b.summary = in["pattern"].Str(); b.detail = Clip(full, 1500); }
             else if (n == "WebFetch")  { b.summary = in["url"].Str();   b.detail = Clip(full, 1500); }
@@ -900,9 +914,12 @@ namespace chat
             {
                 b.summary = BaseName(path);
                 b.detail = path;
-                if (in["content"].IsString()) b.detail += "\n\n" + Clip(in["content"].Str(), 2400);
+                if (in["content"].IsString()) b.diffNew = Clip(in["content"].Str(), 8000);
                 if (in["oldString"].IsString())
-                    b.detail += "\n\n- " + Clip(in["oldString"].Str(), 1200) + "\n+ " + Clip(in["newString"].Str(), 1200);
+                {
+                    b.diffOld = Clip(in["oldString"].Str(), 8000);
+                    b.diffNew = Clip(in["newString"].Str(), 8000);
+                }
             }
             else if (in["pattern"].IsString()) b.summary = in["pattern"].Str();
             else if (in["url"].IsString())     b.summary = in["url"].Str();
@@ -915,8 +932,8 @@ namespace chat
                 if (c["type"].Str() == "diff")
                 {
                     b.detail = c["path"].Str();
-                    if (c["oldText"].IsString()) b.detail += "\n\n- " + Clip(c["oldText"].Str(), 1200) + "\n+ " + Clip(c["newText"].Str(), 1200);
-                    else b.detail += "\n\n" + Clip(c["newText"].Str(), 2400);
+                    b.diffOld = Clip(c["oldText"].Str(), 8000);
+                    b.diffNew = Clip(c["newText"].Str(), 8000);
                 }
             b.summary = FirstLine(b.summary);
         }
