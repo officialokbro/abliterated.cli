@@ -28,6 +28,11 @@ namespace ui
         void (*OpenUrl)(const char* url) = nullptr;
         // Folder picker; writes a UTF-8 path and returns true if one was chosen.
         bool (*PickFolder)(char* out, int outSize) = nullptr;
+        // Decodes a png/jpeg into a texture the draw list can place, capped at
+        // 128 px on the long side, and reports the size it made. The host keeps
+        // the copy, keyed on the bytes, so the same image is uploaded once.
+        // Returns an ImTextureID (0 when the bytes are not an image).
+        void* (*ImageTexture)(const void* bytes, int size, int* w, int* h) = nullptr;
     };
 
     // What persists between runs. The host loads and saves it.

@@ -72,13 +72,17 @@ namespace chat
 
     // An image (or other media) riding alongside a user text message. Raw PNG
     // bytes; session.cpp base64-encodes them into the right content block for
-    // each protocol. The UI uploads them as D3D textures lazily when first
-    // rendered, keyed on (message index, attachment index).
+    // each protocol. The UI uploads a thumbnail the first time it draws the
+    // attachment (see tex/texW/texH below) and keeps it for the session.
     struct Attachment
     {
         std::vector<unsigned char> bytes;
         std::string mime;              // "image/png", "image/jpeg", ...
         int w = 0, h = 0;              // pixels, for the composer's chip
+        // UI only: the thumbnail the host decoded, made the first time the
+        // chip or the prompt block is drawn. The drivers never read this.
+        void* tex = nullptr;
+        int texW = 0, texH = 0;
     };
 
     struct Message

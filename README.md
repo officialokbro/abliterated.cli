@@ -40,9 +40,9 @@ native windows app, black and white, square, borderless, animated. the title bar
 
 live model switching, live permission-mode switching, slash commands, and session resume all work through the same ui.
 
-attach images with **Ctrl+V** (clipboard, including Snipping Tool) or by **dragging image files** (png / jpg / jpeg / webp / gif) onto the window. attached images show as chips above the composer and are sent inline — claude as `image` content blocks, acp as `image` content blocks.
+attach images with **Ctrl+V** (clipboard, including Snipping Tool) or by **dragging image files** (png / jpg / jpeg / webp / gif) onto the window. attached images show as chips above the composer - a thumbnail, the size and the weight - and are sent inline — claude as `image` content blocks, acp as `image` content blocks.
 
-images are re-encoded only when they have to be: the long side is capped at 1568 px and the payload at 4 MB (png, or jpeg when a png is still over), which is what the providers actually accept. the chip shows what goes up (`1568x1045 · 163 KB`). anything under both caps is passed through byte for byte. prompts have no length cap — paste a whole log if you want.
+images are re-encoded only when they have to be: the long side is capped at 1568 px and the payload at 4 MB (png, or jpeg when a png is still over), which is what the providers actually accept. the chip shows what goes up (`1568x1045 · 163 KB`), and the prompt keeps its images as thumbnails above the words it carried (four, then `+n`). anything under both caps is passed through byte for byte. prompts have no length cap — paste a whole log if you want.
 
 ## the chat
 

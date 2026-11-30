@@ -1107,6 +1107,20 @@ std::string g_resumeNext;
         return Glyph::Wrench;
     }
 
+    // An attachment's thumbnail, uploaded the first time it is drawn and then
+    // held on the attachment itself (the host caches by content, so a resend
+    // reuses it). 0 while the bytes are not an image the host can read.
+    ImTextureID AttThumb(chat::Attachment& at)
+    {
+        if (!at.tex && g_host.ImageTexture && !at.bytes.empty())
+        {
+            int w = 0, h = 0;
+            at.tex = g_host.ImageTexture(at.bytes.data(), (int)at.bytes.size(), &w, &h);
+            at.texW = w; at.texH = h;
+        }
+        return (ImTextureID)at.tex;
+    }
+
     // Markdown-lite: headings, bullets, quotes and fenced code blocks. Inline
     // **bold** and `code` are styled by RichParagraph.
     std::string CleanInline(const std::string& s)
@@ -1795,18 +1809,43 @@ std::string g_resumeNext;
                 const float pad = 14.0f, size = 14.0f;
                 float tw = w - pad * 2.0f;
                 ImVec2 ts = g_body->CalcTextSizeA(size, FLT_MAX, tw, m.text.c_str());
-                float extra = m.attachments.empty() ? 0.0f : 24.0f;
+                // The images it went out with, as thumbnails above the words they
+                // were pasted to explain. Four fit; the rest are a count.
+                const int kThumbs = 4;
+                const float thumbBox = 46.0f;
+                int shownAtt = (int)m.attachments.size();
+                if (shownAtt > kThumbs) shownAtt = kThumbs;
+                float extra = shownAtt > 0 ? thumbBox + 10.0f : 0.0f;
                 float bh = VMax(ts.y, size) + pad * 2.0f - 2.0f + extra;
                 ImVec2 bmn(o.x, p.y), bmx(o.x + w, p.y + bh);
                 dl->AddRectFilled(bmn, bmx, Fade(t.Element, a));
                 dl->AddRect(bmn, bmx, Fade(Lighten(t.Border, 0.15f), a));
-                Wrapped(dl, g_body, size, ImVec2(bmn.x + pad, bmn.y + pad - 1.0f), tw, Fade(t.Text, a), m.text.c_str());
-                if (!m.attachments.empty())
+                if (shownAtt > 0)
                 {
-                    char att[48];
-                    snprintf(att, sizeof(att), "%d image%s attached", (int)m.attachments.size(), m.attachments.size() == 1 ? "" : "s");
-                    Text(dl, g_mono, 11.0f, ImVec2(bmn.x + pad, bmx.y - pad - 12.0f), Fade(t.TextInactive, a), att);
+                    float tx = bmn.x + pad, ty = bmn.y + pad - 1.0f;
+                    for (int ai = 0; ai < shownAtt; ai++)
+                    {
+                        chat::Attachment& at = m.attachments[ai];
+                        ImTextureID tex = AttThumb(at);
+                        float bw2 = thumbBox, bh2 = thumbBox;
+                        if (at.texW > 0 && at.texH > 0)
+                        {
+                            if (at.texW >= at.texH) bh2 = thumbBox * (float)at.texH / (float)at.texW;
+                            else                    bw2 = thumbBox * (float)at.texW / (float)at.texH;
+                        }
+                        ImVec2 t0(tx, ty + (thumbBox - bh2) * 0.5f), t1(t0.x + bw2, t0.y + bh2);
+                        if (tex) dl->AddImage(tex, t0, t1);
+                        else dl->AddRectFilled(t0, t1, Fade(t.Border, a * 0.6f));
+                        tx += bw2 + 6.0f;
+                    }
+                    if ((int)m.attachments.size() > shownAtt)
+                    {
+                        char more[16];
+                        snprintf(more, sizeof(more), "+%d", (int)m.attachments.size() - shownAtt);
+                        Text(dl, g_mono, 11.0f, ImVec2(tx + 1.0f, ty + thumbBox * 0.5f - 7.0f), Fade(t.TextInactive, a), more);
+                    }
                 }
+                Wrapped(dl, g_body, size, ImVec2(bmn.x + pad, bmn.y + pad - 1.0f + extra), tw, Fade(t.Text, a), m.text.c_str());
                 h = bh;
             }
             else if (m.role == chat::Message::Notice)
@@ -2654,6 +2693,13 @@ std::string g_resumeNext;
             float cy = bmn.y + 8.0f;
             for (size_t i = 0; i < g_pendingAtts.size();)
             {
+                chat::Attachment& pa = g_pendingAtts[i];
+                // A thumbnail, so the chip answers "which screenshot is this"
+                // without the reader decoding dimensions in their head.
+                ImTextureID ptex = AttThumb(pa);
+                float thw = 0.0f;
+                if (ptex && pa.texW > 0 && pa.texH > 0)
+                    thw = VMax(10.0f, VMin(30.0f, 16.0f * (float)pa.texW / (float)pa.texH));
                 char label[96];
                 if (g_pendingAtts[i].w > 0)
                     snprintf(label, sizeof(label), "%dx%d . %.0f KB  x", g_pendingAtts[i].w,
@@ -2661,12 +2707,14 @@ std::string g_resumeNext;
                 else
                     snprintf(label, sizeof(label), "image . %.0f KB  x", g_pendingAtts[i].bytes.size() / 1024.0f);
                 float tw = TextW(g_body, 11.5f, label);
-                float chipW = tw + 14.0f;
+                float chipW = tw + 14.0f + (ptex ? thw + 5.0f : 0.0f);
                 if (cx + chipW > bmx.x - 10.0f) break;
                 ImVec2 cmn(cx, cy), cmx(cx + chipW, cy + 20.0f);
                 bool hover = ImGui::IsMouseHoveringRect(cmn, cmx);
                 dl->AddRectFilled(cmn, cmx, Fade(hover ? t.Risky : t.Border, a * (hover ? 0.6f : 0.5f)));
-                Text(dl, g_body, 11.5f, ImVec2(cmn.x + 7.0f, cmn.y + 3.0f), Fade(t.Text, a), label);
+                if (ptex)
+                    dl->AddImage(ptex, ImVec2(cmn.x + 4.0f, cmn.y + 2.0f), ImVec2(cmn.x + 4.0f + thw, cmn.y + 18.0f));
+                Text(dl, g_body, 11.5f, ImVec2(cmn.x + (ptex ? 9.0f + thw : 7.0f), cmn.y + 3.0f), Fade(t.Text, a), label);
                 if (hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
                     g_pendingAtts.erase(g_pendingAtts.begin() + i);
