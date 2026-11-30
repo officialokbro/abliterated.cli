@@ -1182,6 +1182,47 @@ namespace
 
     // The scrolling area spans the main pane (so its scrollbar sits at the
     // edge); the conversation is a `colW` column centred in it.
+    // Measured heights of the transcript rows. A chat is laid out once and then
+    // only the rows inside the viewport are measured again, so a thousand
+    // messages cost what a dozen do. A row is re-measured when its width or its
+    // content moves: text pointers are stable while a block streams, and a
+    // grown string either keeps its buffer or news one, so both are in the key.
+    struct RowH
+    {
+        uint64_t fp = 0;
+        float w = -1.0f;
+        float h = 0.0f;
+    };
+    std::vector<RowH> g_rowH;
+    std::string g_rowHSession;
+
+    uint64_t RowFingerprint(const chat::Message& m)
+    {
+        uint64_t h = 1469598103934665603ull;
+        auto mix = [&h](uint64_t v) { h ^= v; h *= 1099511628211ull; h ^= h >> 29; };
+        mix((uint64_t)(uintptr_t)m.text.data());
+        mix(m.text.size());
+        mix((uint64_t)m.role);
+        mix(m.blocks.size());
+        mix(m.attachments.size());
+        for (const auto& b : m.blocks)
+        {
+            mix((uint64_t)b.kind);
+            mix((uint64_t)(uintptr_t)b.text.data());
+            mix(b.text.size());
+            mix((uint64_t)(uintptr_t)b.result.data());
+            mix(b.result.size());
+            mix((uint64_t)(uintptr_t)b.detail.data());
+            mix(b.detail.size());
+            mix((uint64_t)(uintptr_t)b.summary.data());
+            mix(b.summary.size());
+            mix((uint64_t)(uintptr_t)b.permText.data());
+            mix(b.permText.size());
+            mix((uint64_t)b.expanded | ((uint64_t)b.done << 1) | ((uint64_t)b.error << 2) | ((uint64_t)b.perm << 3));
+        }
+        return h;
+    }
+
     void Messages(ImVec2 mn, ImVec2 mx, float viewA, float colW)
     {
         const Theme& t = theme();
@@ -1207,6 +1248,14 @@ namespace
 
         ImGui::SetCursorScreenPos(o);
         ImGui::Dummy(ImVec2(w, 14.0f));
+
+        if (g_rowHSession != st.sessionId) { g_rowH.clear(); g_rowHSession = st.sessionId; }
+        if (g_rowH.size() < st.msgs.size()) g_rowH.resize(st.msgs.size());
+        // The window's clip rect is the viewport; rows well outside it keep
+        // their measured height and are not laid out at all.
+        const ImVec2 clipMin = dl->GetClipRectMin(), clipMax = dl->GetClipRectMax();
+        const float kSlack = 240.0f;
+
         for (size_t mi = 0; mi < st.msgs.size(); mi++)
         {
             chat::Message& m = st.msgs[mi];
@@ -1216,6 +1265,15 @@ namespace
             ImVec2 p = ImGui::GetCursorScreenPos();
             p.y += (1.0f - e) * 10.0f;
             float h = 0.0f;
+
+            RowH& rh = g_rowH[mi];
+            uint64_t fp = RowFingerprint(m);
+            if (rh.h > 0.0f && rh.w == w && rh.fp == fp &&
+                (p.y + rh.h + 16.0f < clipMin.y - kSlack || p.y > clipMax.y + kSlack))
+            {
+                ImGui::Dummy(ImVec2(w, rh.h + 16.0f));
+                continue;
+            }
 
             if (m.role == chat::Message::User)
             {
@@ -1274,6 +1332,9 @@ namespace
 
             ImGui::SetCursorScreenPos(ImVec2(o.x, p.y));
             ImGui::Dummy(ImVec2(w, h + 16.0f));
+            rh.fp = fp;
+            rh.w = w;
+            rh.h = h;
         }
 
         // Working indicator, while nothing is visibly streaming.
