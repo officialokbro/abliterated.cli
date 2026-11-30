@@ -398,7 +398,10 @@ namespace chat
                 else if (et == "content_block_delta")
                 {
                     Block* b = FindBlock(msgId, idx);
-                    if (b && e["delta"]["type"].Str() == "text_delta") b->text += e["delta"]["text"].Str();
+                    const std::string& dt = e["delta"]["type"].Str();
+                    if (!b) return;
+                    if (dt == "text_delta") b->text += e["delta"]["text"].Str();
+                    else if (dt == "thinking_delta") b->text += e["delta"]["thinking"].Str();
                 }
                 else if (et == "content_block_stop")
                 {
@@ -421,6 +424,23 @@ namespace chat
                         Block* b = FindTool(c["id"].Str());
                         if (!b) { b = &NewTool(c["id"].Str(), c["name"].Str()); b->msgId = msgId; }
                         DescribeClaude(*b, c["input"]);
+                    }
+                    else if (ct == "thinking" && !c["thinking"].Str().empty())
+                    {
+                        const std::string& txt = c["thinking"].Str();
+                        Block* match = nullptr;
+                        for (auto& b : Assistant().blocks)
+                            if (b.kind == Block::Thinking && b.msgId == msgId && txt.compare(0, b.text.size(), b.text) == 0)
+                                match = &b;
+                        if (match) match->text = txt;
+                        else
+                        {
+                            Block nb;
+                            nb.kind = Block::Thinking;
+                            nb.text = txt;
+                            nb.msgId = msgId;
+                            Assistant().blocks.push_back(nb);
+                        }
                     }
                     else if (ct == "text")
                     {
@@ -911,6 +931,21 @@ namespace chat
             else if (kind == "agent_thought_chunk")
             {
                 g_s.thinking = true;
+                const std::string& id = u["messageId"].Str();
+                Message& a = Assistant();
+                Block* b = nullptr;
+                for (auto& blk : a.blocks)
+                    if (blk.kind == Block::Thinking && blk.msgId == id) b = &blk;
+                // A thought that follows a tool call is a new aside.
+                if (!b || (&a.blocks.back() != b))
+                {
+                    Block nb;
+                    nb.kind = Block::Thinking;
+                    nb.msgId = id;
+                    a.blocks.push_back(nb);
+                    b = &a.blocks.back();
+                }
+                b->text += u["content"]["text"].Str();
             }
             else if (kind == "tool_call" || kind == "tool_call_update")
             {

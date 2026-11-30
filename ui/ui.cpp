@@ -992,6 +992,55 @@ namespace
 
     // Tool call card: one line collapsed; expands to show the input and result,
     // and opens itself with the agent's choices when it asks permission.
+    // An aside, not a card: one dim line while closed, the text once opened, no
+    // box, so it never competes with the work below it.
+    float ThinkingBlock(ImDrawList* dl, ImVec2 p, float w, chat::Block& b, float a, ImGuiID id)
+    {
+        const Theme& t = theme();
+        const float headH = 22.0f, padL = 20.0f, size = 12.5f;
+        ImGui::PushID((int)id);
+        ImGui::SetCursorScreenPos(p);
+        ImGui::InvisibleButton("##think", ImVec2(w, headH));
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) b.expanded = !b.expanded;
+        float hot = Anim(ImGui::GetID("##thot"), ImGui::IsItemHovered() ? 1.0f : 0.0f, 16.0f);
+        float ex = Anim(ImGui::GetID("##tex"), b.expanded ? 1.0f : 0.0f, 14.0f);
+
+        float tw = w - padL;
+        float bh = b.text.empty() ? 0.0f : g_body->CalcTextSizeA(size, FLT_MAX, tw, b.text.c_str()).y + 2.0f;
+        float h = headH + bh * EaseF(Ease::OutCubic, ex);
+
+        // Chevron, then the label; the closed line previews the first line.
+        float cy = p.y + headH * 0.5f;
+        float ang = ex * 1.5707963f;
+        auto R = [&](float lx, float ly) {
+            return ImVec2(p.x + 5.0f + lx * cosf(ang) - ly * sinf(ang), cy + lx * sinf(ang) + ly * cosf(ang));
+        };
+        ImU32 chev = Fade(LerpCol(t.TextInactive, t.Text, hot * 0.7f), a);
+        dl->AddLine(R(-2.0f, -3.4f), R(2.0f, 0.0f), chev, 1.2f);
+        dl->AddLine(R(2.0f, 0.0f), R(-2.0f, 3.4f), chev, 1.2f);
+
+        Text(dl, g_mono, 10.5f, ImVec2(p.x + 14.0f, cy - 6.0f),
+             Fade(t.TextInactive, a * (0.7f + 0.3f * hot)), "THOUGHT");
+        float labelW = TextW(g_mono, 10.5f, "THOUGHT") + 10.0f;
+        if (ex < 0.5f && !b.text.empty())
+        {
+            size_t nl = b.text.find('\n');
+            std::string preview = Ellipsize(g_mono, 11.5f, b.text.substr(0, nl), tw - labelW);
+            Text(dl, g_mono, 11.5f, ImVec2(p.x + padL + labelW, cy - 6.5f),
+                 Fade(t.TextInactive, a * (0.62f + 0.15f * hot)), preview.c_str());
+        }
+        if (ex > 0.01f)
+        {
+            float ba = a * Clamp01(ex * 1.4f - 0.2f);
+            ImVec2 bmn(p.x + padL, p.y + headH + 2.0f);
+            dl->PushClipRect(bmn, ImVec2(p.x + w, p.y + h), true);
+            Wrapped(dl, g_body, size, bmn, tw, Fade(t.TextInactive, ba * 0.85f), b.text.c_str());
+            dl->PopClipRect();
+        }
+        ImGui::PopID();
+        return h;
+    }
+
     float ToolCard(ImDrawList* dl, ImVec2 p, float w, chat::Block& b, float a, ImGuiID id)
     {
         const Theme& t = theme();
@@ -1211,6 +1260,11 @@ namespace
                     {
                         if (b.text.empty()) continue;
                         y += Prose(dl, ImVec2(o.x, y), w, b.text, a, id) + 4.0f;
+                    }
+                    else if (b.kind == chat::Block::Thinking)
+                    {
+                        if (b.text.empty()) continue;
+                        y += ThinkingBlock(dl, ImVec2(o.x, y), w, b, a, id) + (b.expanded ? 8.0f : 2.0f);
                     }
                     else if (b.kind == chat::Block::Tool)
                         y += ToolCard(dl, ImVec2(o.x, y), w, b, a, id) + 8.0f;
