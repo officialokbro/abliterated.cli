@@ -208,6 +208,10 @@ std::string g_chatHitsQ;
     std::string g_rootFor;
     int  g_doneTools = -1;              // finished tool calls, to refresh after edits
     int  g_historyFor = -1;             // g_startCount the history was fetched for
+// A resume asked for by a click during a frame. Starting a chat replaces
+// the whole session state (history included), so it has to wait for the
+// next frame rather than pull the ground out from under the one drawing.
+std::string g_resumeNext;
     bool g_wasBusy = false;
 
     double g_boot = -1.0;
@@ -3085,16 +3089,23 @@ std::string g_chatHitsQ;
         return (long long)mktime(&lt);
     }
 
-    void ChatsTab(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float a)
+    // Claude's history is files on disk, so it can be read the moment a chat
+    // starts; an ACP agent answers session/list once it is up.
+    void EnsureHistory()
     {
-        const Theme& t = theme();
         chat::State& st = chat::Get();
-        // Claude's history is files on disk; an ACP agent answers once it's up.
         if (g_historyFor != g_startCount && (IsClaude() || st.ready))
         {
             chat::RefreshHistory();
             g_historyFor = g_startCount;
         }
+    }
+
+    void ChatsTab(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float a)
+    {
+        const Theme& t = theme();
+        chat::State& st = chat::Get();
+        EnsureHistory();
 
         if (WipeButton("##newchat", ImVec2(mn.x + 12.0f, mn.y + 10.0f), ImVec2(mx.x - 12.0f, mn.y + 42.0f), "New chat", a, false,
                        Glyph::Plus, false, 13.0f))
@@ -3484,6 +3495,35 @@ std::string g_chatHitsQ;
             const char* sub = "Ask about this folder. Click a file in the sidebar to mention it, or type / for commands.";
             float sw = TextW(g_body, 13.5f, sub);
             Text(dl, g_body, 13.5f, ImVec2(floorf(x0 + (mw - sw) * 0.5f), my + 6.0f), Fade(t.TextInactive, a), sub);
+
+            // Where the folder left off, one click away. A fresh start that
+            // cannot answer "what was I doing" is the wrong default.
+            EnsureHistory();
+            if (!st.history.empty())
+            {
+                const chat::SessionInfo last = st.history.front();
+                const float pillW = VMin(460.0f, mw - 96.0f), pillH = 34.0f;
+                ImVec2 pmn(floorf(x0 + (mw - pillW) * 0.5f), my + 44.0f);
+                ImVec2 pmx(pmn.x + pillW, pmn.y + pillH);
+                // Hit-tested by rect: the message list is its own window and
+                // sits above this one, so an item here would never be hit.
+                ImVec2 mp = ImGui::GetIO().MousePos;
+                bool hov = mp.x >= pmn.x && mp.x <= pmx.x && mp.y >= pmn.y && mp.y <= pmx.y;
+                if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) g_resumeNext = last.id;
+                float k = Anim(ImGui::GetID("##resumelastanim"), hov ? 1.0f : 0.0f, 16.0f);
+                dl->AddRectFilled(pmn, pmx, Fade(hov ? t.ElementHover : t.Element, a), pillH * 0.5f);
+                dl->AddRect(pmn, pmx, Fade(LerpCol(t.Border, t.TextInactive, k), a), pillH * 0.5f);
+                const char* lab = "resume";
+                float lw = TextW(g_mono, 11.0f, lab);
+                float tx = pmn.x + 16.0f;
+                Text(dl, g_mono, 11.0f, ImVec2(tx, pmn.y + 11.0f), Fade(LerpCol(t.TextInactive, t.Text, k), a), lab);
+                float wx = tx + lw + 12.0f;
+                float dw = TextW(g_mono, 11.0f, last.when.c_str());
+                std::string title = Ellipsize(g_body, 13.0f, last.title, VMax(60.0f, pmx.x - 26.0f - dw - wx));
+                Text(dl, g_body, 13.0f, ImVec2(wx, pmn.y + 9.0f), Fade(LerpCol(t.TextInactive, t.Text, 0.85f), a), title.c_str());
+                Text(dl, g_mono, 11.0f, ImVec2(pmx.x - 16.0f - dw, pmn.y + 11.0f), Fade(t.TextInactive, a * 0.8f), last.when.c_str());
+            }
         }
 
         Messages(ImVec2(x0 + 1.0f, top + kHeaderH), ImVec2(o.x + W - 1.0f, cardTop - qh - 10.0f), a, colW);
@@ -3660,6 +3700,12 @@ void ui::Draw()
 
     chat::Pump();
     SyncModels();
+    if (!g_resumeNext.empty())
+    {
+        std::string id = g_resumeNext;
+        g_resumeNext.clear();
+        StartChat(id);
+    }
 
 
     // Window growth: ~0.55s each way.

@@ -46,6 +46,8 @@ images are re-encoded only when they have to be: the long side is capped at 1568
 
 ## the chat
 
+an empty chat offers the folder's last session on one line — `resume` plus its title and date — so picking up where you left off is a click and not a trip through the chats tab.
+
 the transcript is the agent's transcript, not a transcript of its stdout: thinking folds into one dim line you can open, tool calls become cards with the file, the diff, the output and the permission prompt inside them, and a file edit is drawn as a line diff with the changed words lit up.
 
 - **tool cards** — collapsed by one click, with the summary on the header. an edit shows a diff, a write shows additions, a command shows its output. what got cut off says `n more lines` in the corner instead of stopping mid-sentence.
