@@ -41,3 +41,5 @@ Desktop.ini
 
 # smoke test output
 tools/out/
+# packaged zip
+dist/

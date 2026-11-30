@@ -115,6 +115,16 @@ powershell -ExecutionPolicy Bypass -File tools/smoke.ps1
 
 no api key, no npm install, and nothing is written outside `tools/out`. the stubs also answer `edit ...` with a tool call and a permission request, `fail ...` with a 403, and `slow ...` with a long turn, so the permission card, the error path and the queue can be driven by hand the same way.
 
+## package
+
+`tools/package.ps1` folds the build and the assets into `dist/abliterated-<version>.zip`, taking the version from `kVersion` in `ui/ui.cpp` unless `-Version` is given. the archive holds the exe, `assets/` and this readme: unpacked anywhere, the exe reads its fonts and the jailbreak out of the folder beside it and writes nothing but `%APPDATA%\abliterated.cli`.
+
+```
+powershell -ExecutionPolicy Bypass -File tools/package.ps1
+```
+
+`dist/` is ignored.
+
 ## run
 
 `abliterated.exe`. pick a folder, pick a tool, pick a model, hit the star. the window opens where you left it, and the chat keeps its size.
@@ -142,7 +152,7 @@ assets/icon.png     star glyph (source for the exe icon)
 assets/icon.ico     multi-size app icon (256/128/64/48/32/16)
 assets/jb/          the jailbreak, three layers (embedded via res/abliterated.rc)
 res/                resource script and ids
-tools/              the smoke test and the stub agent it talks to
+tools/              the smoke test, the stub agents and the packager
 ```
 
 ## credits
