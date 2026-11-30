@@ -126,7 +126,7 @@ namespace
     // ---- chat
     int     g_chatTool = 0;             // the tool the open chat runs
     int     g_startCount = 0;           // bumps per Start(), to key per-session work
-    char    g_input[8192] = "";
+    std::string g_input;           // no length cap: a pasted log is a prompt too
     bool    g_focusInput = false;
     bool    g_forceScroll = false;
     int     g_lastRev = -1;
@@ -351,7 +351,7 @@ namespace
         g_chatMode = true;
         g_chatTool = tool;
         g_startCount++;
-        g_input[0] = 0;
+        g_input.clear();
         g_focusInput = true;
         g_lastRev = -1;
         g_forceScroll = true;
@@ -1314,8 +1314,8 @@ namespace
     // Puts `text` in the composer (replacing it, or appended) and focuses it.
     void ComposerSet(const std::string& text, bool append)
     {
-        std::string next = append ? std::string(g_input) + text : text;
-        snprintf(g_input, sizeof(g_input), "%s", next.c_str());
+        std::string next = append ? g_input + text : text;
+        g_input = next;
         g_pending = next;
         g_pendingSet = true;
         g_focusInput = true;
@@ -1323,6 +1323,13 @@ namespace
 
     int ComposeCallback(ImGuiInputTextCallbackData* d)
     {
+        if (d->EventFlag == ImGuiInputTextFlags_CallbackResize)
+        {
+            g_input.resize((size_t)d->BufTextLen);
+            d->Buf = g_input.data();
+            d->BufSize = (int)g_input.capacity() + 1;
+            return 0;
+        }
         if (d->EventFlag == ImGuiInputTextFlags_CallbackCharFilter)
         {
             // Enter arrives here as '\n'. Plain Enter sends (and is dropped from
@@ -1340,16 +1347,23 @@ namespace
     }
 
     // ------------------------------------------------------- image attachments
-    // Encodes a WIC bitmap source as PNG into a byte vector, via an HGLOBAL
-    // IStream the encoder owns. Pulled out so paste and (future) drop paths
-    // share one encode path.
-    bool WicEncodePng(IWICImagingFactory* factory, IWICBitmapSource* src, std::vector<unsigned char>& out)
+    // What a provider will actually take. Claude's vision path tops out at 1568
+    // pixels on the long side and a few MB per image, and every provider behind
+    // ACP inherits similar caps; past that the request comes back as a 400 the
+    // user has to read to understand. So paste and drop clamp here instead.
+    const UINT kImageMaxSide = 1568;
+    const size_t kImageMaxBytes = 4u * 1024u * 1024u;
+
+    // Encodes a WIC bitmap source into a byte vector, via an HGLOBAL IStream the
+    // encoder owns. One path for paste, drop and rescale.
+    bool EncodeToBytes(IWICImagingFactory* factory, IWICBitmapSource* src, const GUID& format,
+                       float quality, std::vector<unsigned char>& out)
     {
         IStream* stream = nullptr;
         if (FAILED(::CreateStreamOnHGlobal(nullptr, TRUE, &stream))) return false;
         bool ok = false;
         IWICBitmapEncoder* enc = nullptr;
-        if (SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)))
+        if (SUCCEEDED(factory->CreateEncoder(format, nullptr, &enc)))
         {
             if (SUCCEEDED(enc->Initialize(stream, WICBitmapEncoderNoCache)))
             {
@@ -1357,10 +1371,23 @@ namespace
                 IPropertyBag2* props = nullptr;
                 if (SUCCEEDED(enc->CreateNewFrame(&frame, &props)))
                 {
+                    if (quality >= 0.0f && props)
+                    {
+                        PROPBAG2 opt = {};
+                        opt.pstrName = (LPOLESTR)L"ImageQuality";
+                        VARIANT v;
+                        VariantInit(&v);
+                        v.vt = VT_R4;
+                        v.fltVal = quality;
+                        props->Write(1, &opt, &v);
+                        VariantClear(&v);
+                    }
                     frame->Initialize(props);
                     UINT w = 0, h = 0; src->GetSize(&w, &h);
                     frame->SetSize(w, h);
-                    WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA;
+                    WICPixelFormatGUID pf = format == GUID_ContainerFormatJpeg
+                                                ? GUID_WICPixelFormat24bppBGR
+                                                : GUID_WICPixelFormat32bppBGRA;
                     frame->SetPixelFormat(&pf);
                     if (SUCCEEDED(frame->WriteSource(src, nullptr)) &&
                         SUCCEEDED(frame->Commit()) &&
@@ -1387,13 +1414,128 @@ namespace
         return ok;
     }
 
+    // Re-encodes a decoded source for upload: PNG while it fits the byte cap,
+    // JPEG when it does not (a scaled photo as PNG is several times the JPEG
+    // and would trip the same cap it was resized to avoid).
+    bool EncodeForUpload(IWICImagingFactory* factory, IWICBitmapSource* src,
+                         std::vector<unsigned char>& out, std::string& mime)
+    {
+        IWICFormatConverter* conv = nullptr;
+        IWICBitmapSource* base = src;
+        if (SUCCEEDED(factory->CreateFormatConverter(&conv)) &&
+            SUCCEEDED(conv->Initialize(src, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
+                                       nullptr, 0.0, WICBitmapPaletteTypeCustom)))
+            base = conv;
+
+        std::vector<unsigned char> png;
+        bool ok = EncodeToBytes(factory, base, GUID_ContainerFormatPng, -1.0f, png) && !png.empty();
+        if (ok && png.size() <= kImageMaxBytes)
+        {
+            out.swap(png);
+            mime = "image/png";
+        }
+        else
+        {
+            IWICFormatConverter* rgb = nullptr;
+            IWICBitmapSource* flat = base;
+            if (SUCCEEDED(factory->CreateFormatConverter(&rgb)) &&
+                SUCCEEDED(rgb->Initialize(base, GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone,
+                                          nullptr, 0.0, WICBitmapPaletteTypeCustom)))
+                flat = rgb;
+            std::vector<unsigned char> jpg;
+            ok = EncodeToBytes(factory, flat, GUID_ContainerFormatJpeg, 0.85f, jpg) && !jpg.empty();
+            if (ok)
+            {
+                out.swap(jpg);
+                mime = "image/jpeg";
+            }
+            if (rgb) rgb->Release();
+        }
+        if (conv) conv->Release();
+        return ok;
+    }
+
+    // Decoded source -> upload bytes, shrinking the long side to the cap first.
+    bool NormalizeSource(IWICImagingFactory* factory, IWICBitmapSource* src,
+                         std::vector<unsigned char>& out, std::string& mime, int& ow, int& oh)
+    {
+        UINT w = 0, h = 0;
+        src->GetSize(&w, &h);
+        ow = (int)w;
+        oh = (int)h;
+        IWICBitmapSource* use = src;
+        IWICBitmapScaler* scaler = nullptr;
+        if (w > kImageMaxSide || h > kImageMaxSide)
+        {
+            float k = (float)kImageMaxSide / (float)(w > h ? w : h);
+            UINT nw = (UINT)(w * k > 1.0f ? floorf(w * k + 0.5f) : 1.0f);
+            UINT nh = (UINT)(h * k > 1.0f ? floorf(h * k + 0.5f) : 1.0f);
+            if (SUCCEEDED(factory->CreateBitmapScaler(&scaler)) &&
+                SUCCEEDED(scaler->Initialize(src, nw, nh, WICBitmapInterpolationModeFant)))
+            {
+                use = scaler;
+                ow = (int)nw;
+                oh = (int)nh;
+            }
+        }
+        bool ok = EncodeForUpload(factory, use, out, mime);
+        if (scaler) scaler->Release();
+        return ok;
+    }
+
+    // Decodes once to learn the size, and rewrites the bytes only when the image
+    // is past a cap - a normal screenshot paste is passed through untouched.
+    bool NormalizeImage(const unsigned char* data, size_t n, const char* hintMime,
+                        std::vector<unsigned char>& out, std::string& mime, int& ow, int& oh)
+    {
+        ow = oh = 0;
+        IStream* stream = nullptr;
+        if (FAILED(::CreateStreamOnHGlobal(nullptr, TRUE, &stream))) return false;
+        bool ok = false;
+        if (SUCCEEDED(stream->Write(data, (ULONG)n, nullptr)))
+        {
+            LARGE_INTEGER zero = {};
+            stream->Seek(zero, STREAM_SEEK_SET, nullptr);
+            IWICImagingFactory* factory = nullptr;
+            if (SUCCEEDED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                             IID_PPV_ARGS(&factory))))
+            {
+                IWICBitmapDecoder* dec = nullptr;
+                if (SUCCEEDED(factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnLoad, &dec)))
+                {
+                    IWICBitmapFrameDecode* frame = nullptr;
+                    if (SUCCEEDED(dec->GetFrame(0, &frame)))
+                    {
+                        UINT w = 0, h = 0;
+                        frame->GetSize(&w, &h);
+                        ow = (int)w;
+                        oh = (int)h;
+                        if (w <= kImageMaxSide && h <= kImageMaxSide && n <= kImageMaxBytes)
+                        {
+                            out.assign(data, data + n);
+                            mime = (hintMime && *hintMime) ? hintMime : "image/png";
+                            ok = true;
+                        }
+                        else
+                            ok = NormalizeSource(factory, frame, out, mime, ow, oh);
+                        frame->Release();
+                    }
+                    dec->Release();
+                }
+                factory->Release();
+            }
+        }
+        stream->Release();
+        return ok;
+    }
+
     // Pulls an image off the clipboard. Prefers a raw CF_PNG blob (what browsers
     // and modern editors publish); falls back to CF_BITMAP re-encoded through
     // WIC so bitmaps from Snipping Tool / Paint still work.
     bool PasteClipboardImage()
     {
         if (!::OpenClipboard(nullptr)) return false;
-        bool added = false;
+        bool added = false, rejected = false;
 
         static const UINT cfPng = ::RegisterClipboardFormatW(L"PNG");
         if (cfPng && ::IsClipboardFormatAvailable(cfPng))
@@ -1406,10 +1548,13 @@ namespace
                 if (src && n > 8)
                 {
                     chat::Attachment a;
-                    a.mime = "image/png";
-                    a.bytes.assign((unsigned char*)src, (unsigned char*)src + n);
-                    g_pendingAtts.push_back(std::move(a));
-                    added = true;
+                    if (NormalizeImage((const unsigned char*)src, n, "image/png", a.bytes, a.mime, a.w, a.h))
+                    {
+                        g_pendingAtts.push_back(std::move(a));
+                        added = true;
+                    }
+                    else
+                        rejected = true;
                 }
                 if (src) ::GlobalUnlock(hg);
             }
@@ -1427,15 +1572,14 @@ namespace
                     IWICBitmap* wicBmp = nullptr;
                     if (SUCCEEDED(factory->CreateBitmapFromHBITMAP(hbmp, nullptr, WICBitmapUsePremultipliedAlpha, &wicBmp)))
                     {
-                        std::vector<unsigned char> png;
-                        if (WicEncodePng(factory, wicBmp, png) && !png.empty())
+                        chat::Attachment a;
+                        if (NormalizeSource(factory, wicBmp, a.bytes, a.mime, a.w, a.h) && !a.bytes.empty())
                         {
-                            chat::Attachment a;
-                            a.mime = "image/png";
-                            a.bytes = std::move(png);
                             g_pendingAtts.push_back(std::move(a));
                             added = true;
                         }
+                        else
+                            rejected = true;
                         wicBmp->Release();
                     }
                     factory->Release();
@@ -1444,6 +1588,7 @@ namespace
         }
 
         ::CloseClipboard();
+        if (rejected) chat::Note("couldn't read that image off the clipboard", true);
         return added;
     }
 
@@ -1470,13 +1615,17 @@ namespace
         fseek(f, 0, SEEK_END);
         long n = ftell(f);
         fseek(f, 0, SEEK_SET);
-        if (n <= 0 || n > 20 * 1024 * 1024) { fclose(f); return false; }
-        chat::Attachment a;
-        a.mime = std::move(mime);
-        a.bytes.resize((size_t)n);
-        size_t rd = fread(a.bytes.data(), 1, (size_t)n, f);
+        if (n <= 0 || n > 200 * 1024 * 1024) { fclose(f); return false; }
+        std::vector<unsigned char> raw((size_t)n);
+        size_t rd = fread(raw.data(), 1, (size_t)n, f);
         fclose(f);
         if (rd != (size_t)n) return false;
+        chat::Attachment a;
+        if (!NormalizeImage(raw.data(), raw.size(), mime.c_str(), a.bytes, a.mime, a.w, a.h))
+        {
+            chat::Note("couldn't read " + Narrow(path) + " as an image", true);
+            return false;
+        }
         g_pendingAtts.push_back(std::move(a));
         return true;
     }
@@ -1662,8 +1811,12 @@ namespace
             float cy = bmn.y + 8.0f;
             for (size_t i = 0; i < g_pendingAtts.size();)
             {
-                char label[64];
-                snprintf(label, sizeof(label), "image . %.0f KB  x", g_pendingAtts[i].bytes.size() / 1024.0f);
+                char label[96];
+                if (g_pendingAtts[i].w > 0)
+                    snprintf(label, sizeof(label), "%dx%d . %.0f KB  x", g_pendingAtts[i].w,
+                             g_pendingAtts[i].h, g_pendingAtts[i].bytes.size() / 1024.0f);
+                else
+                    snprintf(label, sizeof(label), "image . %.0f KB  x", g_pendingAtts[i].bytes.size() / 1024.0f);
                 float tw = TextW(g_body, 11.5f, label);
                 float chipW = tw + 14.0f;
                 if (cx + chipW > bmx.x - 10.0f) break;
@@ -1688,7 +1841,7 @@ namespace
         if (canType && wasActive && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false))
             PasteClipboardImage();
 
-        if (!g_input[0])
+        if (g_input.empty())
         {
             char hint[128];
             snprintf(hint, sizeof(hint), "Ask %s anything.   @ a file from the sidebar, / for commands", AgentName());
@@ -1700,9 +1853,9 @@ namespace
         if (g_input[0] != '/') g_slashDismissed = false;
         std::vector<int> matches;
         bool slash = false;
-        if (canType && wasActive && !g_slashDismissed && g_input[0] == '/' && !strpbrk(g_input, " \t\r\n"))
+        if (canType && wasActive && !g_slashDismissed && g_input[0] == '/' && !strpbrk(g_input.c_str(), " \t\r\n"))
         {
-            matches = SlashMatches(st, g_input + 1);
+            matches = SlashMatches(st, g_input.c_str() + 1);
             slash = !matches.empty();
         }
         if (slash)
@@ -1729,10 +1882,13 @@ namespace
         // sends; Shift+Enter gets through as a new line; Ctrl+Enter validates
         // the input (the return value) and queues.
         g_enterHit = false;
-        bool ctrlEnter = ImGui::InputTextMultiline("##compose", g_input, sizeof(g_input),
+        // The buffer is the string's own storage, and CallbackResize grows it:
+        // imgui never truncates a paste, it asks for more room.
+        bool ctrlEnter = ImGui::InputTextMultiline("##compose", g_input.data(), (size_t)g_input.capacity() + 1,
                                                    ImVec2(bmx.x - inMn.x - 13.0f, VMax(20.0f, bmx.y - footH - 4.0f - inMn.y)),
                                                    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackAlways |
-                                                   ImGuiInputTextFlags_CallbackCharFilter, ComposeCallback);
+                                                   ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_CallbackResize,
+                                                   ComposeCallback);
         bool enter = g_enterHit;
         ImGui::EndDisabled();
         ImGui::GetStateStorage()->SetBool(ImGui::GetID("##composeactive"), ImGui::IsItemActive());
@@ -1745,7 +1901,7 @@ namespace
             int picked = SlashPopup(st, matches, bmn, VMin(620.0f, bmx.x - bmn.x), a);
             if (picked >= 0) ComposerSet("/" + st.commands[picked].name + " ", false);
             // Enter on a partly typed command completes it; on a complete one it sends.
-            if (enter && std::string(g_input + 1) != st.commands[matches[g_slashSel]].name)
+            if (enter && g_input.substr(1) != st.commands[matches[g_slashSel]].name)
             {
                 ComposerSet("/" + st.commands[matches[g_slashSel]].name + " ", false);
                 enter = false;
@@ -1764,7 +1920,7 @@ namespace
 
         bool busy = st.busy;
         bool hasText = false;
-        for (const char* c = g_input; *c; c++) if (*c != ' ' && *c != '\n' && *c != '\r' && *c != '\t') { hasText = true; break; }
+        for (const char* c = g_input.c_str(); *c; c++) if (*c != ' ' && *c != '\n' && *c != '\r' && *c != '\t') { hasText = true; break; }
         bool hasContent = hasText || !g_pendingAtts.empty();
         bool canSend = canType && st.ready && !busy && hasContent;
         const float sb = 30.0f;
@@ -1938,8 +2094,7 @@ namespace
                     std::wstring rel = k.path.size() > root.size() ? k.path.substr(root.size()) : k.path;
                     while (!rel.empty() && (rel[0] == L'\\' || rel[0] == L'/')) rel.erase(0, 1);
                     for (auto& ch : rel) if (ch == L'\\') ch = L'/';
-                    size_t len = strlen(g_input);
-                    bool gap = len == 0 || g_input[len - 1] == ' ' || g_input[len - 1] == '\n';
+                    bool gap = g_input.empty() || g_input.back() == ' ' || g_input.back() == '\n';
                     ComposerSet(std::string(gap ? "" : " ") + "@" + Narrow(rel) + " ", true);
                 }
             }

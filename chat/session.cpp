@@ -1848,6 +1848,8 @@ namespace chat
         return out;
     }
 
+    void Note(const std::string& text, bool err) { Notice(text, err); }
+
     void Send(const std::string& text) { Send(text, {}); }
 
     void Send(const std::string& text, const std::vector<Attachment>& atts)

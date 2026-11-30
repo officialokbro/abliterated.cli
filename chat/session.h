@@ -71,6 +71,7 @@ namespace chat
     {
         std::vector<unsigned char> bytes;
         std::string mime;              // "image/png", "image/jpeg", ...
+        int w = 0, h = 0;              // pixels, for the composer's chip
     };
 
     struct Message
@@ -148,6 +149,9 @@ namespace chat
     bool JailbreakFolder(char* out, int outSize);
 
     bool Start(const Options& opt, std::string& err);
+    // Puts a line in the transcript: things the UI noticed that the agent never
+    // sees (an image it could not read, a file it could not attach).
+    void Note(const std::string& text, bool err);
     void Send(const std::string& text);
     // text may be empty if there is at least one attachment. Images go through
     // Claude's `image` content block and ACP's `image` content block.
