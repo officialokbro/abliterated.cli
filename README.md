@@ -56,6 +56,7 @@ the transcript is the agent's transcript, not a transcript of its stdout: thinki
 - **filters** — `ctrl+f` filters the transcript to the turns that mention a word; the fields on the files and chats tabs filter those lists the same way, and `enter` in the chats filter looks inside the transcripts, so a chat can be found by what was said in it and not only by its title.
 - **queue** — `ctrl+enter` queues a message while a turn is running. queued messages sit above the composer with an `x` on each.
 - **files** — click a file to drop an `@path` into the draft; hover a row for `open` (default app) and `copy` (its full path). typing `@` in the composer searches the folder for you.
+- **drafts** — what you typed stays with the chat it was typed in: switching chats parks the draft and the next visit (or the resume pill) puts it back. the chats tab marks a waiting draft with a dot next to the title.
 - **links** — a url the agent prints is underlined and opens in the browser on click (`https://`, `www.`; trailing punctuation is not part of it).
 - **context** — the header carries what the last request put in the context window (`ctx 23%`, from claude's per-message usage or the agent's own report), red past 85%; hover it for the token counts. next to it, the session's running cost.
 

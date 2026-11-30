@@ -40,6 +40,7 @@
 #include <float.h>
 #include <time.h>
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -127,6 +128,9 @@ namespace
     int     g_chatTool = 0;             // the tool the open chat runs
     int     g_startCount = 0;           // bumps per Start(), to key per-session work
     std::string g_input;           // no length cap: a pasted log is a prompt too
+    // What was typed, per session: opening another chat parks the draft and
+    // coming back picks it up again. Keyed by session id, "" for a new chat.
+    std::map<std::string, std::string> g_drafts;
     bool    g_focusInput = false;
     bool    g_forceScroll = false;
     int     g_lastRev = -1;
@@ -461,12 +465,25 @@ std::string g_resumeNext;
             opt.model = g_set.opencodeModel;
             if (g_set.planMode) opt.mode = "plan";
         }
+        // Park the draft under the session it was written in before the state
+        // goes, then restore whatever the opening one had waiting. The resume
+        // id can be a reference into the old history, which Start() recycles,
+        // so the lookup keeps a copy of it.
+        const std::string parkedIn = chat::Get().sessionId;
+        const std::string opening = resume;
         std::string err;
         if (!chat::Start(opt, err)) { SetStatus(true, "error: %s", err.c_str()); return; }
+        if (!g_input.empty() || g_drafts.count(parkedIn)) g_drafts[parkedIn] = g_input;
         g_chatMode = true;
         g_chatTool = tool;
         g_startCount++;
         g_input.clear();
+        if (auto it = g_drafts.find(opening); it != g_drafts.end()) g_input = it->second;
+        // The composer writes through a pending copy of its own, so it is
+        // handed the new text that way; setting g_input alone is overwritten
+        // by the input's internal state on the next frame.
+        g_pending = g_input;
+        g_pendingSet = true;
         g_focusInput = true;
         g_lastRev = -1;
         g_forceScroll = true;
@@ -3355,9 +3372,16 @@ std::string g_resumeNext;
                 rowClicked = false;
             }
 
-            float titleMaxW = (penReveal > 0.01f ? pnMn.x - p.x - 22.0f - armW : w - 28.0f);
+            // A chat with a draft keeps it: the row says so with a dot, and the
+            // dot costs the title six pixels.
+            auto draftIt = g_drafts.find(h.id);
+            bool hasDraft = draftIt != g_drafts.end() && !draftIt->second.empty();
+            float titleMaxW = (penReveal > 0.01f ? pnMn.x - p.x - 22.0f - armW : w - 28.0f) - (hasDraft ? 8.0f : 0.0f);
             std::string title = Ellipsize(g_body, 13.0f, h.title, titleMaxW);
             Text(cdl, g_body, 13.0f, ImVec2(p.x + 14.0f, p.y + 8.0f), Fade(cur || hov ? t.Text : LerpCol(t.TextInactive, t.Text, 0.7f), a), title.c_str());
+            if (hasDraft)
+                cdl->AddCircleFilled(ImVec2(p.x + 20.0f + TextW(g_body, 13.0f, title.c_str()), p.y + 15.0f), 2.5f,
+                                     Fade(t.Accent, a));
             if (textHit && !titleHit)
             {
                 // Found by what was said, not by the title: the row carries
