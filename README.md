@@ -58,9 +58,10 @@ the transcript is the agent's transcript, not a transcript of its stdout: thinki
 - **files** — click a file to drop an `@path` into the draft; hover a row for `open` (default app) and `copy` (its full path); right-click one for the same pair plus `copy name`, `mention in the composer` and `reveal in explorer`, or `open folder` on a directory. typing `@` in the composer searches the folder for you.
 - **inline styling** — `**bold**` and ```code``` in a reply are drawn as intended: the word goes semibold, a code span keeps the mono face on its chip, and the markers never show up as characters.
 - **history** — `up` walks back through the prompts this chat already sent, attachments and all; `down` walks forward again and, past the newest one, puts back the half-typed text it parked.
-- **palette** — `ctrl+k` over the chat lists what it can do (new chat, either list, restart, stop the turn) and every session this folder has. type to filter, `up`/`down` and `enter` to run one, `esc` or a click outside to put it away.
+- **palette** — `ctrl+k` over the chat lists what it can do (new chat, either list, restart, stop the turn, export the chat as markdown) and every session this folder has. type to filter, `up`/`down` and `enter` to run one, `esc` or a click outside to put it away.
 - **drafts** — what you typed stays with the chat it was typed in: switching chats parks the draft and the next visit (or the resume pill) puts it back. the chats tab marks a waiting draft with a dot next to the title.
 - **links** — a url the agent prints is underlined and opens in the browser on click (`https://`, `www.`; trailing punctuation is not part of it), and `[label](url)` shows just the label and opens the target.
+- **export** — the palette's `export this chat` asks where to put a `.md` file and writes what the screen showed: prompts, replies, each tool call with its diff or output, and the notices in between. no thinking, nothing trimmed.
 - **context** — the header carries what the last request put in the context window (`ctx 23%`, from claude's per-message usage or the agent's own report), red past 85%; hover it for the token counts. next to it, the session's running cost.
 
 ### keys

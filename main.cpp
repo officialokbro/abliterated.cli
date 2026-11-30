@@ -479,6 +479,38 @@ static void HostOpenUrl(const char* url)
 }
 
 // The shell's own folder picker. Writes a UTF-8 path.
+static bool HostSaveFile(const char* suggested, char* out, int outSize)
+{
+    if (!out || outSize <= 0) return false;
+    IFileSaveDialog* dlg = nullptr;
+    if (FAILED(::CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARGS(&dlg))) || !dlg)
+        return false;
+    const COMDLG_FILTERSPEC spec = { L"Markdown", L"*.md" };
+    dlg->SetFileTypes(1, &spec);
+    dlg->SetDefaultExtension(L"md");
+    dlg->SetTitle(L"Export this chat");
+    wchar_t name[MAX_PATH] = {};
+    ::MultiByteToWideChar(CP_UTF8, 0, suggested ? suggested : "chat.md", -1, name, MAX_PATH);
+    dlg->SetFileName(name);
+
+    bool ok = false;
+    IShellItem* item = nullptr;
+    if (SUCCEEDED(dlg->Show(g_hwnd)) && SUCCEEDED(dlg->GetResult(&item)) && item)
+    {
+        PWSTR path = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path)
+        {
+            ::WideCharToMultiByte(CP_UTF8, 0, path, -1, out, outSize, nullptr, nullptr);
+            ::CoTaskMemFree(path);
+            ok = true;
+        }
+        item->Release();
+    }
+    dlg->Release();
+    return ok;
+}
+
 static bool HostPickFolder(char* out, int outSize)
 {
     IFileOpenDialog* dlg = nullptr;
@@ -866,6 +898,7 @@ static int Run()
     host.OpenUrl = HostOpenUrl;
     host.PickFolder = HostPickFolder;
     host.ImageTexture = HostImageTexture;
+    host.SaveFile = HostSaveFile;
     ui::SetHost(host);
 
     int frame = 0;

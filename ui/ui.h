@@ -33,6 +33,9 @@ namespace ui
         // the copy, keyed on the bytes, so the same image is uploaded once.
         // Returns an ImTextureID (0 when the bytes are not an image).
         void* (*ImageTexture)(const void* bytes, int size, int* w, int* h) = nullptr;
+        // Asks the user where to write a file, with `suggested` as the name it
+        // starts on. False when the dialog was cancelled.
+        bool (*SaveFile)(const char* suggested, char* out, int outSize) = nullptr;
     };
 
     // What persists between runs. The host loads and saves it.

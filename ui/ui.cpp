@@ -3836,6 +3836,108 @@ std::string g_resumeNext;
     // Runs the row that was picked. Everything that swaps the chat state goes
     // through a flag the next frame picks up: Start() recycles the history this
     // frame is still holding.
+    // The conversation as markdown, for the export command: the prompts, the
+    // replies, and every tool call with the output it produced. Thinking stays
+    // out - it is collapsed on screen too - and nothing is trimmed, so the file
+    // is the transcript rather than a summary of it.
+    std::string TranscriptMarkdown(const chat::State& st)
+    {
+        std::string title = "chat";
+        for (const chat::Message& m : st.msgs)
+            if (m.role == chat::Message::User && !m.text.empty())
+            {
+                title = m.text.substr(0, m.text.find('\n'));
+                if (title.size() > 60) title = title.substr(0, 60) + "...";
+                break;
+            }
+        std::string agent = chat::BackendName(st.backend);
+        std::string who = agent;
+        for (auto& c : who) c = (char)tolower((unsigned char)c);
+        std::string out = "# " + title + "\n\n";
+        out += "`" + agent + "`";
+        if (!st.model.empty()) out += " - `" + st.model + "`";
+        if (!st.cwd.empty()) out += " - `" + st.cwd + "`";
+        out += "\n\n---\n\n";
+
+        // A diff is red and green lines; the file gets the same, prefixed.
+        auto diffLines = [&out](const std::string& s, const char* mark)
+        {
+            size_t i = 0;
+            while (i < s.size())
+            {
+                size_t j = s.find('\n', i);
+                if (j == std::string::npos) j = s.size();
+                out += mark;
+                out.append(s, i, j - i);
+                out += '\n';
+                i = j + 1;
+            }
+        };
+
+        for (const chat::Message& m : st.msgs)
+        {
+            if (m.role == chat::Message::User)
+            {
+                out += "## you\n\n";
+                if (!m.text.empty()) out += m.text + "\n\n";
+                if (!m.attachments.empty())
+                {
+                    char att[80];
+                    snprintf(att, sizeof(att), "*%d image%s attached*\n\n", (int)m.attachments.size(),
+                             m.attachments.size() == 1 ? "" : "s");
+                    out += att;
+                }
+                continue;
+            }
+            if (m.role == chat::Message::Notice)
+            {
+                out += "> " + m.text + "\n\n";
+                continue;
+            }
+            bool head = false;
+            auto startAgent = [&]()
+            {
+                if (head) return;
+                head = true;
+                out += "## " + who + "\n\n";
+            };
+            for (const chat::Block& b : m.blocks)
+            {
+                if (b.kind == chat::Block::Text)
+                {
+                    if (b.text.empty()) continue;
+                    startAgent();
+                    out += b.text + "\n\n";
+                }
+                else if (b.kind == chat::Block::Tool)
+                {
+                    startAgent();
+                    out += "> **" + (b.toolName.empty() ? std::string("tool") : b.toolName) + "**";
+                    if (!b.summary.empty()) out += " " + b.summary;
+                    if (b.error) out += " (failed)";
+                    out += "\n\n";
+                    if (!b.diffOld.empty() || !b.diffNew.empty())
+                    {
+                        out += "~~~diff\n";
+                        diffLines(b.diffOld, "- ");
+                        diffLines(b.diffNew, "+ ");
+                        out += "~~~\n\n";
+                    }
+                    const std::string& body = !b.result.empty() ? b.result : b.detail;
+                    if (!body.empty())
+                    {
+                        // Tildes, so a ``` inside the output cannot close it.
+                        out += "~~~text\n";
+                        out += body;
+                        if (body.back() != '\n') out += '\n';
+                        out += "~~~\n\n";
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
     void Palette(chat::State& st, float a)
     {
         if (!g_palOpen) return;
@@ -3850,6 +3952,7 @@ std::string g_resumeNext;
             { 2, "Show files", "the folder list" },
             { 3, "Restart this chat", "start the cli again" },
             { 4, "Stop this turn", "interrupt the agent" },
+            { 5, "Export this chat", "as markdown" },
         };
         for (const Act& ac : acts)
         {
@@ -3968,6 +4071,22 @@ std::string g_resumeNext;
                 else if (row.act == 2) g_sideTab = 0;
                 else if (row.act == 3) { if (st.sessionId.empty()) g_palNew = true; else g_resumeNext = st.sessionId; }
                 else if (row.act == 4) chat::Interrupt();
+                else if (row.act == 5)
+                {
+                    char path[MAX_PATH * 2] = {};
+                    if (g_host.SaveFile && g_host.SaveFile("chat.md", path, (int)sizeof(path)))
+                    {
+                        FILE* f = nullptr;
+                        if (_wfopen_s(&f, Widen(path).c_str(), L"wb") == 0 && f)
+                        {
+                            std::string md = TranscriptMarkdown(st);
+                            fwrite(md.data(), 1, md.size(), f);
+                            fclose(f);
+                            chat::Note(std::string("exported to ") + path, false);
+                        }
+                        else chat::Note(std::string("could not write ") + path, true);
+                    }
+                }
             }
             else g_resumeNext = row.id;
         }
