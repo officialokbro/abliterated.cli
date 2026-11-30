@@ -2707,9 +2707,40 @@ namespace
             Text(dl, g_body, 13.0f, ImVec2(tx, cy - 8.0f),
                  Fade(k.dir ? t.Text : LerpCol(t.TextInactive, t.Text, 0.55f + 0.45f * hot), a), label.c_str());
 
+            // Two chips on the right edge of a hovered row: open the entry
+            // with its default app, or copy its full path. The row itself
+            // inserts a mention, so a click on either chip has to be taken
+            // before it reaches that.
+            const float chipH = 17.0f;
+            ImVec2 openMn(p.x + w - 90.0f, cy - chipH * 0.5f), openMx(p.x + w - 54.0f, cy + chipH * 0.5f);
+            ImVec2 copyMn(p.x + w - 50.0f, cy - chipH * 0.5f), copyMx(p.x + w - 6.0f, cy + chipH * 0.5f);
+            bool overOpen = hov && ImGui::IsMouseHoveringRect(openMn, openMx);
+            bool overCopy = hov && ImGui::IsMouseHoveringRect(copyMn, copyMx);
+            if (hov && hot > 0.35f)
+            {
+                ImU32 bg = Fade(t.Element, a * hot), bd = Fade(t.Border, a * hot);
+                dl->AddRectFilled(openMn, openMx, overOpen ? Fade(t.ElementHover, a) : bg, 4.0f);
+                dl->AddRect(openMn, openMx, bd, 4.0f);
+                dl->AddRectFilled(copyMn, copyMx, overCopy ? Fade(t.ElementHover, a) : bg, 4.0f);
+                dl->AddRect(copyMn, copyMx, bd, 4.0f);
+                Text(dl, g_mono, 10.0f, ImVec2(openMn.x + 8.0f, openMn.y + 3.5f), Fade(overOpen ? t.Text : t.TextInactive, a), "open");
+                ImGuiID cid = ImGui::GetID("##fcopy");
+                bool did = (g_copiedId == cid) && (ImGui::GetTime() - g_copiedAt < 1.2);
+                Text(dl, g_mono, 10.0f, ImVec2(copyMn.x + 6.0f, copyMn.y + 3.5f), Fade(overCopy || did ? t.Text : t.TextInactive, a), did ? "copied" : "copy");
+            }
             if (clicked)
             {
-                if (k.dir) { k.open = !k.open; if (k.open) LoadDir(k); }
+                if (overOpen)
+                {
+                    ::ShellExecuteW(nullptr, L"open", k.path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
+                else if (overCopy)
+                {
+                    ImGui::SetClipboardText(Narrow(k.path).c_str());
+                    g_copiedId = ImGui::GetID("##fcopy");
+                    g_copiedAt = ImGui::GetTime();
+                }
+                else if (k.dir) { k.open = !k.open; if (k.open) LoadDir(k); }
                 else
                 {
                     std::wstring rel = k.path.size() > root.size() ? k.path.substr(root.size()) : k.path;
