@@ -248,6 +248,86 @@ std::string g_resumeNext;
         return sz.y;
     }
 
+
+    // A token a browser should open: a URL, with the punctuation a sentence
+    // hangs off it trimmed away.
+    bool UrlAt(const std::string& w, std::string& out)
+    {
+        size_t n = w.size();
+        while (n > 0)
+        {
+            char c = w[n - 1];
+            if (c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?' || c == ')' ||
+                c == ']' || c == '}' || c == '\'' || c == '"') { n--; continue; }
+            break;
+        }
+        std::string u = w.substr(0, n);
+        if (u.compare(0, 7, "http://") == 0 || u.compare(0, 8, "https://") == 0) { out = u; return true; }
+        if (u.compare(0, 4, "www.") == 0) { out = "https://" + u; return true; }
+        return false;
+    }
+
+    bool HasUrl(const std::string& s)
+    {
+        std::string url;
+        size_t i = 0;
+        while (i < s.size())
+        {
+            size_t j = s.find(' ', i);
+            if (j == std::string::npos) j = s.size();
+            if (UrlAt(s.substr(i, j - i), url)) return true;
+            i = j + 1;
+        }
+        return false;
+    }
+
+    // A wrapped paragraph whose links are live: underline them, open them on
+    // click. Only lines that hold a link come through here — ImGui's own
+    // wrapping also breaks over-long words, and a second copy of that is not
+    // worth the difference.
+    float LinkParagraph(ImDrawList* dl, ImFont* f, float size, ImVec2 p, float wrapW, ImU32 col, float a,
+                        const std::string& s)
+    {
+        const Theme& t = theme();
+        float lineH = f->CalcTextSizeA(size, FLT_MAX, 0.0f, "Ag").y;
+        float spaceW = TextW(f, size, " ");
+        ImVec2 mouse = ImGui::GetIO().MousePos;
+        float x = 0.0f, y = 0.0f;
+        size_t i = 0;
+        for (;;)
+        {
+            size_t j = s.find(' ', i);
+            bool last = (j == std::string::npos);
+            if (last) j = s.size();
+            std::string w = s.substr(i, j - i);
+            if (!w.empty())
+            {
+                float ww = TextW(f, size, w.c_str());
+                if (x > 0.0f && x + ww > wrapW) { x = 0.0f; y += lineH; }
+                std::string url;
+                bool link = UrlAt(w, url);
+                Text(dl, f, size, ImVec2(p.x + x, p.y + y), link ? Fade(t.Text, a) : col, w.c_str());
+                if (link)
+                {
+                    bool hov = mouse.x >= p.x + x && mouse.x <= p.x + x + ww &&
+                               mouse.y >= p.y + y && mouse.y <= p.y + y + lineH;
+                    dl->AddLine(ImVec2(p.x + x, p.y + y + lineH - 1.5f),
+                                ImVec2(p.x + x + ww, p.y + y + lineH - 1.5f),
+                                Fade(t.Text, a * (hov ? 0.9f : 0.4f)), 1.0f);
+                    if (hov)
+                    {
+                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && g_host.OpenUrl) g_host.OpenUrl(url.c_str());
+                    }
+                }
+                x += ww + spaceW;
+            }
+            if (last) break;
+            i = j + 1;
+        }
+        return y + lineH;
+    }
+
     // Cut `s` with "..." so it fits `maxW`.
     std::string Ellipsize(ImFont* f, float size, const std::string& s, float maxW)
     {
@@ -1016,7 +1096,10 @@ std::string g_resumeNext;
             }
 
             std::string clean = CleanInline(body);
-            float h = Wrapped(dl, f, sz, ImVec2(p.x + indent, y), w - indent, col, clean.c_str());
+            ImVec2 lp(p.x + indent, y);
+            float lw = w - indent;
+            float h = HasUrl(clean) ? LinkParagraph(dl, f, sz, lp, lw, col, a, clean)
+                                    : Wrapped(dl, f, sz, lp, lw, col, clean.c_str());
             if (indent == 14.0f) dl->AddRectFilled(ImVec2(p.x + 2.0f, y), ImVec2(p.x + 4.0f, y + h), Fade(t.Border, a));
             y += h + lineGap;
             first = false;
