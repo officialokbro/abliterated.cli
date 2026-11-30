@@ -187,6 +187,11 @@ namespace
     // flat list of paths that match, searched from the disk once per edit.
     char     g_fileQuery[64] = "";
     char     g_chatQuery[64] = "";
+// Pressing enter in the chats filter reads the folder's transcripts and
+// keeps what they said; typing again drops the list, so a snippet is never
+// left over from a word nobody is filtering on any more.
+std::vector<chat::TextHit> g_chatHits;
+std::string g_chatHitsQ;
     std::string g_fileQueryRun;                                   // query g_fileHits was built for
     std::vector<std::pair<std::string, std::wstring>> g_fileHits;  // relative, absolute
     // The same search, for the composer's @-mention list, kept apart so the
@@ -3098,7 +3103,14 @@ namespace
         // The same filter line as the file tree, so the two tabs behave alike.
         bool chatPick = FilterBox(dl, "##chatfilter", "filter chats", g_chatQuery, sizeof(g_chatQuery),
                                   ImVec2(mn.x + 8.0f, mn.y + 48.0f), mx.x - 8.0f, a);
-        (void)chatPick;
+        // Enter searches the transcripts themselves, which is the only way to
+        // find a chat by what was said in it rather than by its title.
+        if (chatPick && strlen(g_chatQuery) >= 3)
+        {
+            chat::SearchHistoryText(g_chatQuery, g_chatHits);
+            g_chatHitsQ = g_chatQuery;
+        }
+        if (g_chatHitsQ != g_chatQuery) { g_chatHits.clear(); g_chatHitsQ.clear(); }
 
         BeginScroll("##chats", ImVec2(mn.x, mn.y + 82.0f), mx);
         ImDrawList* cdl = ImGui::GetWindowDrawList();
@@ -3123,7 +3135,12 @@ namespace
         {
             const chat::SessionInfo& h = st.history[i];
             if (openUnused && !IsClaude() && h.id == st.sessionId) continue;
-            if (g_chatQuery[0] && !HasNoCase(h.title, g_chatQuery)) continue;
+            const chat::TextHit* textHit = nullptr;
+            if (!g_chatHitsQ.empty() && g_chatHitsQ == g_chatQuery)
+                for (const auto& x : g_chatHits)
+                    if (x.id == h.id) { textHit = &x; break; }
+            bool titleHit = !g_chatQuery[0] || HasNoCase(h.title, g_chatQuery);
+            if (!titleHit && !textHit) continue;
             shownChats++;
 
             int bk = BucketOf(h.sortKey, today);
@@ -3247,7 +3264,15 @@ namespace
             float titleMaxW = (penReveal > 0.01f ? pnMn.x - p.x - 22.0f - armW : w - 28.0f);
             std::string title = Ellipsize(g_body, 13.0f, h.title, titleMaxW);
             Text(cdl, g_body, 13.0f, ImVec2(p.x + 14.0f, p.y + 8.0f), Fade(cur || hov ? t.Text : LerpCol(t.TextInactive, t.Text, 0.7f), a), title.c_str());
-            Text(cdl, g_mono, 11.0f, ImVec2(p.x + 14.0f, p.y + 27.0f), Fade(t.TextInactive, a * 0.8f), h.when.c_str());
+            if (textHit && !titleHit)
+            {
+                // Found by what was said, not by the title: the row carries
+                // the line it was said in, and the date makes way for it.
+                std::string snip = Ellipsize(g_mono, 11.0f, textHit->snippet, w - 30.0f);
+                Text(cdl, g_mono, 11.0f, ImVec2(p.x + 14.0f, p.y + 27.0f), Fade(t.TextInactive, a * 0.95f), snip.c_str());
+            }
+            else
+                Text(cdl, g_mono, 11.0f, ImVec2(p.x + 14.0f, p.y + 27.0f), Fade(t.TextInactive, a * 0.8f), h.when.c_str());
 
             ImGui::PopID();
 
@@ -3255,7 +3280,15 @@ namespace
         }
 
         if (g_chatQuery[0] && shownChats == 0 && !st.history.empty())
-            Text(cdl, g_mono, 11.5f, ImVec2(mn.x + 14.0f, mn.y + 92.0f), Fade(t.TextInactive, a), "no match");
+        {
+            // Say what was tried: a title filter is cheap and a text search
+            // is not, so the reader is never left guessing which one ran.
+            bool searched = (g_chatHitsQ == g_chatQuery && !g_chatHitsQ.empty());
+            const char* none = searched ? "no chat mentions that"
+                                        : strlen(g_chatQuery) >= 3 ? "no title match - enter to search inside"
+                                                                   : "no match";
+            Text(cdl, g_mono, 11.5f, ImVec2(mn.x + 14.0f, mn.y + 92.0f), Fade(t.TextInactive, a), none);
+        }
 
         // After the loop: deleting erases from st.history, which is being
         // iterated above. The row is dropped at once; an ACP agent's list is

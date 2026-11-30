@@ -45,6 +45,10 @@ namespace chat
     // A past session in the working folder.
     struct SessionInfo { std::string id, title, when; long long sortKey = 0; };
 
+    // A past session whose messages mention a word, found by reading the
+    // folder's transcripts. `snippet` is the first place it was said.
+    struct TextHit { std::string id, snippet; int count = 0; };
+
     struct Block
     {
         enum Kind { Text, Tool, Thinking };
@@ -167,6 +171,12 @@ namespace chat
     // Refills State::history: Claude's transcripts on disk, or the running ACP
     // agent's session/list.
     void RefreshHistory();
+    // Reads the folder's transcripts and fills `out` with the sessions whose
+    // messages mention `query` (three characters or more, case-blind). This
+    // is the filter's second pass: titles first, then the text itself. Only
+    // Claude keeps its transcripts on disk; ACP sessions stay inside the
+    // agent, so the list comes back empty for those.
+    void SearchHistoryText(const std::string& query, std::vector<TextHit>& out);
     // Deletes a past session, never the open one. Claude's transcript file is
     // removed from disk; an ACP agent is sent session/delete and the list is
     // re-read once it answers. The row leaves State::history straight away.

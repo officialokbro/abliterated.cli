@@ -51,7 +51,7 @@ the transcript is the agent's transcript, not a transcript of its stdout: thinki
 - **tool cards** — collapsed by one click, with the summary on the header. an edit shows a diff, a write shows additions, a command shows its output. what got cut off says `n more lines` in the corner instead of stopping mid-sentence.
 - **permissions** — a tool that wants to do something asks inside its own card (`allow` / `deny`, plus whatever options the agent offers). the window title says `needs you` while one is waiting, and the taskbar button flashes if the window is in the background.
 - **copy** — the `copy` chip on a row puts that message on the clipboard, tool output included.
-- **filters** — `ctrl+f` filters the transcript to the turns that mention a word; the badges on the files and chats tabs filter those lists the same way.
+- **filters** — `ctrl+f` filters the transcript to the turns that mention a word; the fields on the files and chats tabs filter those lists the same way, and `enter` in the chats filter looks inside the transcripts, so a chat can be found by what was said in it and not only by its title.
 - **queue** — `ctrl+enter` queues a message while a turn is running. queued messages sit above the composer with an `x` on each.
 - **files** — click a file to drop an `@path` into the draft; hover a row for `open` (default app) and `copy` (its full path). typing `@` in the composer searches the folder for you.
 

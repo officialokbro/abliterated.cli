@@ -719,6 +719,92 @@ namespace chat
             g_s.historyRev++;
         }
 
+        // Case-blind substring, done here so a scan doesn't need the ui's
+        // matching helpers.
+        bool HasTextNoCase(const std::string& hay, const std::string& needle)
+        {
+            if (needle.empty() || hay.size() < needle.size()) return false;
+            for (size_t i = 0; i + needle.size() <= hay.size(); i++)
+            {
+                size_t k = 0;
+                for (; k < needle.size(); k++)
+                {
+                    unsigned char a = (unsigned char)hay[i + k], b = (unsigned char)needle[k];
+                    if (a >= 'A' && a <= 'Z') a = (unsigned char)(a - 'A' + 'a');
+                    if (b >= 'A' && b <= 'Z') b = (unsigned char)(b - 'A' + 'a');
+                    if (a != b) break;
+                }
+                if (k == needle.size()) return true;
+            }
+            return false;
+        }
+
+        // The words around the match, flattened onto one line for the narrow
+        // row it goes in, with the ends marked so it reads as a fragment.
+        std::string SnippetAround(const std::string& s, const std::string& q)
+        {
+            std::string flat;
+            flat.reserve(s.size());
+            for (char c : s)
+            {
+                if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+                if (c == ' ' && !flat.empty() && flat.back() == ' ') continue;
+                flat += c;
+            }
+            auto lower = [](std::string v) {
+                for (auto& c : v) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+                return v;
+            };
+            std::string low = lower(flat), nl = lower(q);
+            size_t at = low.find(nl);
+            if (at == std::string::npos) at = 0;
+            size_t from = at > 30 ? at - 30 : 0;
+            while (from > 0 && from < flat.size() && ((unsigned char)flat[from] & 0xC0) == 0x80) from--;
+            size_t to = at + nl.size() + 60;
+            if (to > flat.size()) to = flat.size();
+            while (to < flat.size() && ((unsigned char)flat[to] & 0xC0) == 0x80) to++;
+            std::string out;
+            if (from > 0) out = "...";
+            out += flat.substr(from, to - from);
+            if (to < flat.size()) out += "...";
+            return out;
+        }
+
+        // The scan itself; the public wrapper at the bottom of the namespace
+        // gives it external linkage.
+        void SearchTranscripts(const std::string& query, std::vector<TextHit>& out)
+        {
+            out.clear();
+            if (query.size() < 3 || g_opt.cwd.empty()) return;
+            if (g_s.backend != Backend::Claude) return;
+            std::wstring dir = ClaudeProjectDir(g_opt.cwd);
+            WIN32_FIND_DATAW fd;
+            HANDLE h = ::FindFirstFileW((dir + L"\\*.jsonl").c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) return;
+            std::vector<TextHit> found;
+            int files = 0;
+            do
+            {
+                if (++files > 120) break;
+                std::wstring name = fd.cFileName;
+                if (name.size() < 7) continue;
+                TextHit hit;
+                hit.id = Narrow(name.substr(0, name.size() - 6));
+                // 4 MB per transcript: the tail of a giant one is not worth
+                // a stall, and the first mention is what the row shows.
+                ForEachTranscriptLine(dir + L"\\" + name, 4u << 20, [&](const json::Value& v) {
+                    if (v["isSidechain"].Truthy()) return true;
+                    std::string t = v["type"].Str() == "user" ? UserText(v) : TextOf(v["message"]["content"]);
+                    if (t.empty() || !HasTextNoCase(t, query)) return true;
+                    if (hit.count == 0) hit.snippet = SnippetAround(t, query);
+                    return ++hit.count < 99;
+                });
+                if (hit.count > 0) found.push_back(hit);
+            } while (::FindNextFileW(h, &fd));
+            ::FindClose(h);
+            out.swap(found);
+        }
+
         void HandleClaude(const json::Value& m);
 
         // Replays a saved transcript into the chat through the live handler: its
@@ -1559,6 +1645,11 @@ namespace chat
     }
 
     State& Get() { return g_s; }
+
+    void SearchHistoryText(const std::string& query, std::vector<TextHit>& out)
+    {
+        SearchTranscripts(query, out);
+    }
 
     bool JailbreakFolder(char* out, int outSize)
     {
