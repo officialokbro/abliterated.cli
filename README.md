@@ -60,7 +60,7 @@ the transcript is the agent's transcript, not a transcript of its stdout: thinki
 - **history** — `up` walks back through the prompts this chat already sent, attachments and all; `down` walks forward again and, past the newest one, puts back the half-typed text it parked.
 - **palette** — `ctrl+k` over the chat lists what it can do (new chat, either list, restart, stop the turn) and every session this folder has. type to filter, `up`/`down` and `enter` to run one, `esc` or a click outside to put it away.
 - **drafts** — what you typed stays with the chat it was typed in: switching chats parks the draft and the next visit (or the resume pill) puts it back. the chats tab marks a waiting draft with a dot next to the title.
-- **links** — a url the agent prints is underlined and opens in the browser on click (`https://`, `www.`; trailing punctuation is not part of it).
+- **links** — a url the agent prints is underlined and opens in the browser on click (`https://`, `www.`; trailing punctuation is not part of it), and `[label](url)` shows just the label and opens the target.
 - **context** — the header carries what the last request put in the context window (`ctx 23%`, from claude's per-message usage or the agent's own report), red past 85%; hover it for the token counts. next to it, the session's running cost.
 
 ### keys

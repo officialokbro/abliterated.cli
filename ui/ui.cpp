@@ -298,7 +298,7 @@ std::string g_resumeNext;
     // A word of a rich run, split where the style changes so "a**b**c" can draw
     // its middle in the semibold cut.
     struct RichRun { std::string text; int style; };   // 0 plain, 1 bold, 2 code
-    struct RichWord { std::vector<RichRun> runs; std::string plain; };
+    struct RichWord { std::vector<RichRun> runs; std::string plain; std::string link; };
 
     void ParseRich(const std::string& s, std::vector<RichWord>& out)
     {
@@ -316,6 +316,29 @@ std::string g_resumeNext;
                 continue;
             }
             if (c == '`') { codeOn = !codeOn; i++; continue; }
+            // [label](url) is the form models write: draw the label, link the
+            // url, and let the brackets go. Only at a word start, and only when
+            // the target really is one, so plain brackets stay plain.
+            if (c == '[' && w.runs.empty())
+            {
+                size_t rb = s.find(']', i + 1);
+                std::string u;
+                if (rb != std::string::npos && rb + 1 < s.size() && s[rb + 1] == '(')
+                {
+                    size_t rp = s.find(')', rb + 2);
+                    if (rp != std::string::npos && rb > i + 1 &&
+                        UrlAt(s.substr(rb + 2, rp - rb - 2), u))
+                    {
+                        RichWord lw;
+                        lw.runs.push_back(RichRun{ s.substr(i + 1, rb - i - 1), 0 });
+                        lw.plain = lw.runs[0].text;
+                        lw.link = u;
+                        out.push_back(lw);
+                        i = rp + 1;
+                        continue;
+                    }
+                }
+            }
             if (c == ' ' || c == '\t')
             {
                 if (!w.runs.empty())
@@ -367,8 +390,9 @@ std::string g_resumeNext;
             for (const RichRun& r : w.runs) ww += TextW(runFont(r.style), runSize(r.style), r.text.c_str());
             if (x > 0.0f && x + ww > wrapW) { x = 0.0f; y += lineH; }
 
-            std::string url;
-            bool link = w.runs.size() == 1 && w.runs[0].style == 0 && UrlAt(w.plain, url);
+            std::string url = w.link;
+            bool link = !w.link.empty() ||
+                        (w.runs.size() == 1 && w.runs[0].style == 0 && UrlAt(w.plain, url));
 
             float cx = x;
             for (const RichRun& r : w.runs)
