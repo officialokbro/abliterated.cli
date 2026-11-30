@@ -2183,9 +2183,24 @@ std::wstring AppRoot(bool local, bool create) { return RootDir(local, create); }
         if (!g_p || !g_s.busy) return;
         if (g_s.backend == Backend::Claude)
         {
+            // A tool waiting on an answer parks the turn: the cli reads the
+            // interrupt only after the request is answered, so a stop with a
+            // card on screen used to do nothing at all. Deny what is open,
+            // then interrupt, the same order the acp side cancels in.
+            for (auto& msg : g_s.msgs)
+                for (auto& b : msg.blocks)
+                    if (b.perm == Perm::Pending)
+                    {
+                        WriteLine("{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":" +
+                                  json::Quote(b.permId) +
+                                  ",\"response\":{\"behavior\":\"deny\",\"message\":\"The user stopped this turn.\"}}}");
+                        b.perm = Perm::Denied;
+                        b.expanded = false;
+                    }
             char rid[48]; snprintf(rid, sizeof(rid), "req_%d_interrupt", ++g_reqCounter);
             WriteLine("{\"type\":\"control_request\",\"request_id\":" + json::Quote(rid) +
                       ",\"request\":{\"subtype\":\"interrupt\"}}");
+            g_s.revision++;
             return;
         }
         // ACP: answer any open permission request as cancelled, then cancel the turn.
@@ -2197,6 +2212,7 @@ std::wstring AppRoot(bool local, bool create) { return RootDir(local, create); }
                     b.perm = Perm::Denied;
                 }
         WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":" + json::Quote(g_acpSession) + "}}");
+        g_s.revision++;
     }
 
     void Respond(const std::string& permId, int optionIndex)
