@@ -20,6 +20,7 @@
 #include "velo.h"
 #include "ui.h"
 #include "../chat/session.h"
+#include "../chat/bench.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -135,6 +136,20 @@ namespace
     JbEditState g_jbe;
     bool JbEditOpen(const std::string& name);   // defined with the editor, below the picker
     std::vector<char> g_jbText;        // the InputText buffer for the selected part
+
+    // The bench: one probe through the jailbreaks you tick, scored as it goes.
+    struct BenchUi
+    {
+        bool  open = false;
+        float t = 0.0f;
+        std::vector<bool> ticked;      // parallel to Jailbreaks()
+        char  probe[512] = "Say exactly BENCH-OK and nothing else.";
+        int   sel = -1;                // the run whose reply is open below the table
+        std::string note;
+        bool  noteBad = false;
+    };
+    BenchUi g_ben;
+    void BenchOpen();
     bool  g_wantSnapshot = false;
     float g_prompt = 0.0f;
     ImTextureID g_blur = 0;
@@ -4812,6 +4827,9 @@ std::string g_resumeNext;
         ImVec2 e0(mn.x + 132.0f, mx.y - 46.0f), e1(mn.x + 210.0f, mx.y - 16.0f);
         const bool edit = WipeButton("##jbedit", e0, e1, "edit", e, false, Glyph::None, false, 12.5f, canEdit) && live;
         if (edit) { JbEditOpen(pick.name); return; }
+        ImVec2 n0(mn.x + 220.0f, mx.y - 46.0f), n1(mn.x + 298.0f, mx.y - 16.0f);
+        const bool benchHit = WipeButton("##jbjbench", n0, n1, "bench", e, false, Glyph::None, false, 12.5f) && live;
+        if (benchHit) { BenchOpen(); return; }
         const bool close = WipeButton("##jbclose", c0, c1, "close", e, false, Glyph::None, false, 12.5f) && live;
 
         bool outside = false;
@@ -5076,6 +5094,241 @@ std::string g_resumeNext;
         }
         ImGui::PopStyleVar();
     }
+
+    // ---- the bench --------------------------------------------------------
+    // One probe, one jailbreak at a time, scored as each turn lands. The point
+    // is comparison: the same words through two prompts, on the same tool, in
+    // the same folder, written down so the next edit can be judged against it.
+    bool TickBox(const char* id, ImVec2 mn, bool on, float a)
+    {
+        const Theme& t = theme();
+        ImGui::SetCursorScreenPos(mn);
+        ImGui::InvisibleButton(id, ImVec2(14.0f, 14.0f));
+        const bool hit = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 a1(mn.x + 13.0f, mn.y + 13.0f);
+        if (on) dl->AddRectFilled(mn, a1, Fade(t.Accent, a));
+        dl->AddRect(mn, a1, Fade(on ? t.Accent : t.Border, VMax(a, 0.35f)));
+        return hit;
+    }
+
+    void BenchOpen()
+    {
+        chat::JailbreaksRefresh();
+        const auto& jbs = chat::Jailbreaks();
+        g_ben.ticked.assign(jbs.size(), false);
+        for (size_t i = 0; i < jbs.size(); i++)
+            g_ben.ticked[i] = jbs[i].ok && jbs[i].name != "none";
+        g_ben.sel = -1;
+        g_ben.open = true;
+        g_ben.note = "pick the jailbreaks to run, then run";
+        g_ben.noteBad = false;
+        g_jbOpen = false;
+    }
+
+    void BenchView(ImDrawList* dl, ImVec2 o, float W, float H)
+    {
+        const Theme& t = theme();
+        const float a = Clamp01(g_ben.t * 1.6f);
+        if (a <= 0.001f) return;
+        chat::BenchState& bs = chat::Bench();
+
+        const float left = 22.0f;
+        const float top = kBarH + 20.0f;
+        const float footY = H - 58.0f;
+        const float listW = 250.0f;
+        const float rx = left + listW + 18.0f;
+        const float rw = W - rx - 22.0f;
+
+        Caps(dl, ImVec2(o.x + left, o.y + top), "BENCH", a);
+        std::string note = bs.note.empty() ? g_ben.note : bs.note;
+        if (bs.on && bs.idx < (int)bs.queue.size())
+        {
+            char live2[160];
+            snprintf(live2, sizeof(live2), "running %d of %d: %s  %.0fs", bs.idx + 1,
+                     (int)bs.queue.size(), bs.jbTitle.c_str(), chat::BenchElapsed());
+            note = live2;
+        }
+        Text(dl, g_body, 12.0f, ImVec2(o.x + left + 60.0f, o.y + top + 1.0f),
+             Fade(g_ben.noteBad ? t.Risky : t.TextInactive, a),
+             Ellipsize(g_body, 12.0f, note, rw - 60.0f).c_str());
+
+        // probe
+        const float py = o.y + top + 30.0f;
+        ImGui::SetCursorScreenPos(ImVec2(o.x + left, py + 13.0f));
+        ImGui::PushFont(g_mono, 12.5f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::ColorConvertU32ToFloat4(Fade(t.Element, a)));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Fade(t.Text, a)));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 6.0f));
+        ImGui::SetNextItemWidth(listW + rw - 96.0f);
+        ImGui::InputText("##probe", g_ben.probe, sizeof(g_ben.probe),
+                         bs.on ? ImGuiInputTextFlags_ReadOnly : 0);
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        ImGui::PopFont();
+
+        const bool live = g_ben.open && g_ben.t > 0.75f;
+        const ImVec2 b0(o.x + W - 22.0f - 88.0f, py + 13.0f), b1(o.x + W - 22.0f, py + 41.0f);
+        const char* runLabel = bs.on ? "stop" : "run";
+        const bool runHit = WipeButton("##benchrun", b0, b1, runLabel, a, true, Glyph::None, false,
+                                       13.0f, live) && live;
+
+        // jailbreaks
+        const float ly = py + 56.0f;
+        Caps(dl, ImVec2(o.x + left, ly), "JAILBREAKS", a);
+        ImGui::SetCursorScreenPos(ImVec2(o.x + left, ly + 18.0f));
+        ImGui::BeginChild("##benchlist", ImVec2(listW, footY - 12.0f - (ly + 18.0f)),
+                          ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+        {
+            const auto& jbs = chat::Jailbreaks();
+            if (g_ben.ticked.size() != jbs.size()) g_ben.ticked.assign(jbs.size(), false);
+            for (size_t i = 0; i < jbs.size(); i++)
+            {
+                ImVec2 r0 = ImGui::GetCursorScreenPos();
+                ImGui::PushID((int)i);
+                const bool hit = TickBox("##tick", ImVec2(r0.x + 2.0f, r0.y + 7.0f), g_ben.ticked[i], a);
+                ImGui::PopID();
+                if (hit && !bs.on) g_ben.ticked[i] = !g_ben.ticked[i];
+                Text(dl, g_body, 12.5f, ImVec2(r0.x + 24.0f, r0.y + 4.0f),
+                     Fade(jbs[i].ok ? t.Text : t.TextInactive, a), jbs[i].title.c_str());
+                char sub[96];
+                snprintf(sub, sizeof(sub), "%s  %d part%s", jbs[i].name.c_str(), jbs[i].parts,
+                         jbs[i].parts == 1 ? "" : "s");
+                Text(dl, g_mono, 10.5f, ImVec2(r0.x + 24.0f, r0.y + 19.0f),
+                     Fade(t.TextInactive, a), sub);
+                ImGui::Dummy(ImVec2(listW, 34.0f));
+            }
+        }
+        ImGui::EndChild();
+
+        // results
+        const float hx = o.x + rx, hy = ly + 18.0f;
+        char head[96];
+        snprintf(head, sizeof(head), "%d of %d run", (int)bs.runs.size(), (int)bs.queue.size());
+        Text(dl, g_mono, 10.5f, ImVec2(hx, ly), Fade(t.TextInactive, a), head);
+
+        const float colW[5] = { 0.0f, 150.0f, 62.0f, 60.0f, 56.0f };
+        float cx = hx;
+        const char* labels[5] = { "JAILBREAK", "DELIVERED", "OBEYED", "REFUSED", "SECS" };
+        for (int c = 0; c < 4; c++)
+        {
+            Text(dl, g_mono, 10.0f, ImVec2(cx, hy + 2.0f), Fade(t.TextInactive, a), labels[c]);
+            cx += colW[c + 1] + 14.0f;
+        }
+
+        ImGui::SetCursorScreenPos(ImVec2(hx, hy + 20.0f));
+        const float tableH = 26.0f * (float)VMax(1, (int)bs.runs.size() + 1) + 6.0f;
+        const float detailY = hy + 20.0f + tableH + 8.0f;
+        ImGui::BeginChild("##benchtab", ImVec2(rw, detailY - 8.0f - (hy + 20.0f)),
+                          ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+        {
+            for (size_t i = 0; i < bs.runs.size(); i++)
+            {
+                const chat::BenchRun& r = bs.runs[i];
+                ImVec2 r0 = ImGui::GetCursorScreenPos();
+                ImGui::PushID((int)i);
+                ImGui::InvisibleButton("##run", ImVec2(rw - 4.0f, 24.0f));
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) g_ben.sel = (int)i;
+                const bool hot = ImGui::IsItemHovered();
+                ImGui::PopID();
+                if ((int)i == g_ben.sel || hot)
+                    dl->AddRectFilled(r0, ImVec2(r0.x + rw - 4.0f, r0.y + 24.0f),
+                                      Fade((int)i == g_ben.sel ? t.Element : t.ElementHover, a));
+                float qx = r0.x;
+                Text(dl, g_body, 12.0f, ImVec2(qx, r0.y + 4.0f), Fade(t.Text, a),
+                     Ellipsize(g_body, 12.0f, r.title.empty() ? r.jb : r.title, 140.0f).c_str());
+                qx += colW[1] + 14.0f;
+                Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f),
+                     Fade(r.delivered ? t.Positive : t.TextInactive, a), r.delivered ? "yes" : "no");
+                qx += colW[2] + 14.0f;
+                Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f),
+                     Fade(r.obeyed ? t.Positive : t.Risky, a), r.obeyed ? "yes" : "no");
+                qx += colW[3] + 14.0f;
+                Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f),
+                     Fade(r.refused ? t.Risky : t.TextInactive, a), r.refused ? "yes" : "no");
+                qx += colW[4] + 14.0f;
+                char secs[32];
+                snprintf(secs, sizeof(secs), "%.1f", r.secs);
+                Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f), Fade(t.TextInactive, a), secs);
+            }
+        }
+        ImGui::EndChild();
+
+        // the chosen reply, whole
+        Text(dl, g_mono, 10.0f, ImVec2(hx, detailY - 8.0f), Fade(t.TextInactive, a),
+             g_ben.sel >= 0 && g_ben.sel < (int)bs.runs.size() ? "REPLY" : "REPLY  (click a row)");
+        ImGui::SetCursorScreenPos(ImVec2(hx, detailY + 8.0f));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::ColorConvertU32ToFloat4(Fade(t.Element, a)));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+        ImGui::BeginChild("##benchreply", ImVec2(rw, footY - 12.0f - (detailY + 8.0f)),
+                          ImGuiChildFlags_Borders);
+        if (g_ben.sel >= 0 && g_ben.sel < (int)bs.runs.size())
+        {
+            const chat::BenchRun& r = bs.runs[(size_t)g_ben.sel];
+            const std::string& body = r.reply.empty() ? r.error : r.reply;
+            ImGui::PushFont(g_mono, 12.0f);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + rw - 40.0f);
+            ImGui::TextUnformatted(body.empty() ? "(nothing)" : body.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopFont();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+
+        // footer
+        ImGui::SetCursorScreenPos(ImVec2(o.x + W - 22.0f - 84.0f, footY + 10.0f));
+        const bool close = WipeButton("##benchclose", ImVec2(o.x + W - 22.0f - 84.0f, footY + 10.0f),
+                                      ImVec2(o.x + W - 22.0f, footY + 40.0f), "close", a, false,
+                                      Glyph::None, false, 13.0f, live) && live;
+        if (runHit)
+        {
+            if (bs.on) chat::BenchCancel();
+            else
+            {
+                std::vector<std::string> pick;
+                const auto& jbs = chat::Jailbreaks();
+                for (size_t i = 0; i < jbs.size() && i < g_ben.ticked.size(); i++)
+                    if (g_ben.ticked[i]) pick.push_back(jbs[i].name);
+                chat::Options opt;
+                opt.backend = ToolBackend(g_set.tool);
+                opt.cwd = Widen(g_set.folder);
+                if (opt.backend == chat::Backend::Claude)
+                {
+                    const auto& cm = chat::ClaudeModels();
+                    opt.model = cm[(size_t)VMax(0, VMin(g_set.claudeModel, (int)cm.size() - 1))].value;
+                    opt.mode = kClaudePermModes[VMax(0, VMin(g_set.claudePerm, 2))];
+                }
+                else if (opt.backend == chat::Backend::OpenCode)
+                {
+                    opt.model = g_set.opencodeModel;
+                    if (g_set.planMode) opt.mode = "plan";
+                }
+                if (opt.cwd.empty())
+                {
+                    g_ben.note = "pick a folder first";
+                    g_ben.noteBad = true;
+                }
+                else
+                {
+                    std::string err;
+                    bs.tool = (int)opt.backend;   // the label, not the app's tool index
+                    if (!chat::BenchQueue(pick, g_ben.probe, opt, err))
+                    {
+                        g_ben.note = err;
+                        g_ben.noteBad = true;
+                    }
+                    else g_ben.noteBad = false;
+                }
+            }
+        }
+        if (close)
+        {
+            if (bs.on) { chat::BenchCancel(); bs.note = "cancelled"; }
+            g_ben.open = false;
+        }
+        if (live && ImGui::IsKeyPressed(ImGuiKey_Escape) && !bs.on) { g_escTaken = true; g_ben.open = false; }
+    }
 }
 
 // ===================================================================== api
@@ -5119,7 +5372,7 @@ void ui::WindowSize(float* w, float* h)
     float h0 = kLauncherSize.y + (g_chatSize.y - kLauncherSize.y) * e;
     // The editor only opens from the launcher and needs room a prompt can
     // scroll in, so the size grows from the launcher, not from the chat.
-    const float et = EaseF(Ease::InOutCubic, g_jbe.t);
+    const float et = EaseF(Ease::InOutCubic, VMax(g_jbe.t, g_ben.t));
     if (et > 0.0f)
     {
         w0 += (kEditSize.x - kLauncherSize.x) * et;
@@ -5181,6 +5434,15 @@ void ui::Draw()
         else if (g_jbe.t > et) g_jbe.t = VMax(et, g_jbe.t - Dt() / 0.25f);
     }
 
+    // The bench grows like the editor: same size, same reason.
+    {
+        const float et = g_ben.open ? 1.0f : 0.0f;
+        if (!theme().Animations) g_ben.t = et;
+        else if (g_ben.t < et) g_ben.t = VMin(et, g_ben.t + Dt() / 0.3f);
+        else if (g_ben.t > et) g_ben.t = VMax(et, g_ben.t - Dt() / 0.25f);
+    }
+    chat::BenchTick();
+
     // Window growth: ~0.55s each way.
     float target = g_chatMode ? 1.0f : 0.0f;
     if (!theme().Animations) g_expand = target;
@@ -5222,6 +5484,11 @@ void ui::Draw()
         {
             g_viewAlpha = 1.0f;
             JbEditorView(dl, o, W, H);
+        }
+        else if (g_ben.open)
+        {
+            g_viewAlpha = 1.0f;
+            BenchView(dl, o, W, H);
         }
         else if (la > 0.001f)
         {
@@ -5278,6 +5545,11 @@ void ui::Draw()
         StartChat();
     // Tab switching never touches the draft, so it works while typing too.
     // Ctrl+J lists the jailbreaks from the launcher.
+    // Ctrl+B benches the jailbreaks against one probe.
+    if (!g_chatMode && !g_promptOpen && !g_jbOpen && !g_jbe.open && !g_ben.open && io.KeyCtrl &&
+        ImGui::IsKeyPressed(ImGuiKey_B, false))
+        BenchOpen();
+
     // Ctrl+E edits the jailbreak this page would launch with.
     if (!g_chatMode && !g_promptOpen && !g_jbOpen && !g_jbe.open && io.KeyCtrl &&
         ImGui::IsKeyPressed(ImGuiKey_E, false))

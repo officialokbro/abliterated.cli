@@ -101,10 +101,12 @@
   <ItemGroup>
     <ClCompile Include="ui\ui.cpp" />
     <ClCompile Include="chat\session.cpp" />
+    <ClCompile Include="chat\bench.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ui\ui.h" />
     <ClInclude Include="chat\session.h" />
+    <ClInclude Include="chat\bench.h" />
     <ClInclude Include="chat\json.h" />
   </ItemGroup>
 
