@@ -30,7 +30,7 @@ works on most models — opus 4.7 and below, and most opencode models.
 
 ## what it is
 
-pick a folder, pick a tool, pick a model. the agent starts in that folder and the window grows to show the chat. the clock beside the path reopens the last five folders, newest first, so a path typed once is a click from then on.
+pick a folder, pick a tool, pick a model. the agent starts in that folder and the window grows to show the chat. the clock beside the path reopens the last five folders, newest first, so a path typed once is a click from then on, and a folder dragged onto the launcher becomes the working folder.
 
 the jailbreak is embedded in the exe as three win32 resources (`assets/jb/*.md` → `IDR_JB_CORE` / `IDR_JB_PROSE` / `IDR_JB_CODE`): the persona, the prose module, the code module. at launch they're extracted to `%LOCALAPPDATA%\abliterated.cli\jb\`, joined into one prompt, and wired in through each tool's own config — claude gets `--append-system-prompt-file`, opencode gets a workspace `opencode.jsonc` with `instructions`. the `jailbreak` link on the launcher opens that folder; edits there are picked up by the next session.
 

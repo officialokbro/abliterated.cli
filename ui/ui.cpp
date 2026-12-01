@@ -4734,5 +4734,30 @@ void ui::Draw()
 
 void ui::OnFilesDropped(const std::vector<std::wstring>& paths)
 {
+    // A folder dropped on the launcher is the working folder: dragging a project
+    // onto the window beats browsing to it. Files are ignored there, since there
+    // is no composer for them to sit above yet.
+    if (!g_chatMode)
+    {
+        for (const auto& p : paths)
+        {
+            const DWORD attr = ::GetFileAttributesW(p.c_str());
+            if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            std::wstring w = p;
+            // "C:\proj\" and "C:\proj" are the same folder; the field, the file
+            // tree and the CLI's cwd all want the second spelling. A drive root
+            // keeps its slash.
+            while (w.size() > 3 && (w.back() == L'\\' || w.back() == L'/')) w.pop_back();
+            const std::string s = Narrow(w);
+            if (s.empty() || s.size() >= sizeof(g_set.folder)) continue;
+            snprintf(g_set.folder, sizeof(g_set.folder), "%s", s.c_str());
+            const char* base = s.c_str();
+            for (const char* c = s.c_str(); *c; c++)
+                if (*c == '\\' || *c == '/') base = c + 1;
+            SetStatus(false, "folder: %s", *base ? base : s.c_str());
+            break;
+        }
+        return;
+    }
     for (const auto& p : paths) AttachFromFile(p);
 }
