@@ -22,8 +22,9 @@ works on most models — opus 4.7 and below, and most opencode models.
 
 <p align="center">
   <img src="docs/launcher.png" alt="the launcher" width="46%">
-  <img src="docs/chat.png" alt="a chat" width="53%">
+  <img src="docs/chat.png" alt="a tool call waiting on you" width="53%">
 </p>
+<p align="center"><sub>left: the launcher. right: claude asks before it edits, and the diff is the question.</sub></p>
 
 ---
 
