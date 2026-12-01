@@ -171,6 +171,12 @@ int  g_palSel = 0, g_palTop = 0;
     char        g_renameBuf[200] = "";
     bool        g_renameFocus = false;
 
+    // The working folder box: click it and type. Editing keeps its own buffer
+    // so Esc can put the old path back without the field having been touched.
+    bool g_folderEdit = false;
+    bool g_folderFocus = false;
+    char g_folderBuf[520] = "";
+
     // The configRev the saved effort was last checked against (RestoreEffort).
     int g_effortCheckedRev = -1;
 
@@ -1030,6 +1036,42 @@ std::string g_resumeNext;
         ImGui::Dummy(ImVec2(1.0f, 16.0f));
     }
 
+    // Takes what was typed in the folder box. Quotes go (Explorer's "Copy as
+    // path" adds them), so does a trailing slash, and an empty box means home,
+    // which is what the placeholder promises. A path that is not a folder is
+    // refused and left in the box to be fixed, rather than launched into.
+    bool TakeFolderPath()
+    {
+        std::string s = g_folderBuf;
+        size_t b = 0;
+        while (b < s.size() && (s[b] == ' ' || s[b] == '\t')) b++;
+        s = s.substr(b);
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
+            s.pop_back();
+        if (s.size() >= 2 && s.front() == '"' && s.back() == '"') s = s.substr(1, s.size() - 2);
+        while (s.size() > 3 && (s.back() == '\\' || s.back() == '/')) s.pop_back();
+        if (s.empty())
+        {
+            g_set.folder[0] = 0;
+            SetStatus(false, "home folder");
+            return true;
+        }
+        if (s.size() >= sizeof(g_set.folder))
+        {
+            SetStatus(true, "path is too long");
+            return false;
+        }
+        const DWORD attr = ::GetFileAttributesW(Widen(s.c_str()).c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY))
+        {
+            SetStatus(true, "no such folder");
+            return false;
+        }
+        snprintf(g_set.folder, sizeof(g_set.folder), "%s", s.c_str());
+        SetStatus(false, "folder set");
+        return true;
+    }
+
     // Working folder: the path in a box, Browse beside it.
     void FolderRow(float w)
     {
@@ -1044,8 +1086,60 @@ std::string g_resumeNext;
         ImVec2 mn = p, mx(rmn.x - 6.0f, p.y + h);
         dl->AddRectFilled(mn, mx, Fade(t.Element, a));
         dl->AddRect(mn, mx, Fade(t.Border, a));
+        // The box is a field, not a label: click it and type a path. Enter or a
+        // click away takes it, Esc puts the old one back, and an empty box means
+        // home, which is what the placeholder promises.
         std::string shown = g_set.folder[0] ? Ellipsize(g_mono, 12.5f, g_set.folder, mx.x - mn.x - 20.0f) : "(home folder)";
-        Text(dl, g_mono, 12.5f, ImVec2(mn.x + 10.0f, mn.y + 8.0f), Fade(g_set.folder[0] ? t.Text : t.TextInactive, a), shown.c_str());
+        if (!g_folderEdit)
+        {
+            Text(dl, g_mono, 12.5f, ImVec2(mn.x + 10.0f, mn.y + 8.0f), Fade(g_set.folder[0] ? t.Text : t.TextInactive, a), shown.c_str());
+        }
+        else
+        {
+            dl->AddRect(mn, mx, Fade(t.Accent, a));
+            ImGui::SetCursorScreenPos(ImVec2(mn.x + 9.0f, mn.y + 4.0f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Fade(t.Text, a)));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(1.0f, 2.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+            ImGui::PushFont(g_mono, 12.5f);
+            ImGui::SetNextItemWidth(mx.x - mn.x - 18.0f);
+            if (g_folderFocus) { ImGui::SetKeyboardFocusHere(); g_folderFocus = false; }
+            const bool enter = ImGui::InputText("##folderpath", g_folderBuf, sizeof(g_folderBuf),
+                                                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+            const bool esc = ImGui::IsKeyPressed(ImGuiKey_Escape) && (ImGui::IsItemActive() || ImGui::IsItemDeactivated());
+            const bool left = ImGui::IsItemDeactivated();
+            ImGui::PopFont();
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor(2);
+            if (esc)
+            {
+                // Back to the stored path, so whatever the box was saying about
+                // it (a refused path, say) goes with it.
+                g_folderEdit = false;
+                SetStatus(false, "ready");
+                g_escTaken = true;
+            }
+            else if (enter || left)
+            {
+                if (TakeFolderPath()) g_folderEdit = false;
+                else g_folderFocus = true;   // keep the text so it can be fixed
+            }
+        }
+        // The idle box takes a click to start editing, with the path selected so
+        // a new one can be typed straight over it.
+        if (!g_folderEdit)
+        {
+            ImGui::SetCursorScreenPos(mn);
+            ImGui::InvisibleButton("##folderbox", ImVec2(mx.x - mn.x, h));
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+            {
+                snprintf(g_folderBuf, sizeof(g_folderBuf), "%s", g_set.folder);
+                g_folderEdit = true;
+                g_folderFocus = true;
+            }
+            else if (ImGui::IsItemHovered()) dl->AddRect(mn, mx, Fade(t.Accent, a));
+        }
         // The clock beside the box: the folders opened before, newest first.
         // A path typed once should not have to be typed again.
         const bool haveRecent = g_set.recentN > 0;
