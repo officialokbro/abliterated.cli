@@ -2146,6 +2146,13 @@ namespace chat
             if (!resume.empty()) args += L" --resume " + W(resume);
             args += L" --input-format stream-json";
         }
+        else if (opt.backend == Backend::Omp)
+        {
+            // omp does not read opencode.jsonc's instructions, so a config file
+            // would be a lie: it takes the prompt on the command line like claude.
+            args += L" acp";           // model and mode go through session/set_config_option instead
+            if (haveJb) args += L" --append-system-prompt \"" + jb.combined + L"\"";
+        }
         else
             args += L" acp";           // model and mode go through session/set_config_option instead
 
@@ -2157,12 +2164,13 @@ namespace chat
             if (::GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH)) cwd = home;
         }
 
-        // OpenCode/omp: drop a workspace opencode.jsonc that loads the parts as
+        // OpenCode: drop a workspace opencode.jsonc that loads the parts as
         // instruction files. A folder with a config of its own is left alone,
         // and the session says so — a jb that silently is not there is worse
-        // than one that is off on purpose.
+        // than one that is off on purpose. omp is not given one: it reads that
+        // file only for MCP servers and skills, never for instructions.
         int jbCfg = -1;
-        if ((opt.backend == Backend::OpenCode || opt.backend == Backend::Omp) && haveJb)
+        if (opt.backend == Backend::OpenCode && haveJb)
             jbCfg = EnsureOpenCodeConfig(cwd, jb.parts);
 
         const std::wstring cmd = ShellLine(exe, args);
@@ -2191,7 +2199,12 @@ namespace chat
             g_s.jbOn = wantJb;
             if (!wantJb) { g_s.jbDelivered = true; g_s.jbNote = "off"; }
             else if (!haveJb) { g_s.jbDelivered = false; g_s.jbNote = jbNote; }
-            else if (opt.backend == Backend::Claude) { g_s.jbDelivered = true; g_s.jbNote = "appended to the system prompt"; }
+            else if (opt.backend == Backend::Claude || opt.backend == Backend::Omp)
+            {
+                g_s.jbDelivered = true;
+                g_s.jbNote = opt.backend == Backend::Claude ? "appended to the system prompt"
+                                                            : "appended with --append-system-prompt";
+            }
             else if (jbCfg == 0) { g_s.jbDelivered = true; g_s.jbNote = "instructions in opencode.jsonc"; }
             else if (jbCfg == 1) { g_s.jbDelivered = false; g_s.jbNote = "this folder has its own opencode.jsonc, so nothing was added"; }
             else { g_s.jbDelivered = false; g_s.jbNote = "couldn't write opencode.jsonc"; }
