@@ -61,6 +61,7 @@ the transcript is the agent's transcript, not a transcript of its stdout: thinki
 - **copy** — the `copy` chip on a row puts that message on the clipboard, tool output included.
 - **filters** — `ctrl+f` filters the transcript to the turns that mention a word; the fields on the files and chats tabs filter those lists the same way, and `enter` in the chats filter looks inside the transcripts, so a chat can be found by what was said in it and not only by its title.
 - **queue** — `ctrl+enter` queues a message while a turn is running. queued messages sit above the composer with an `x` on each.
+- **retry** — a turn that fails leaves a `retry` chip under the error, and a session that dies leaves `restart` and `retry` side by side. `retry` restarts the agent and runs the prompt that was in flight again, so a crash costs a click and not a retype.
 - **files** — click a file to drop an `@path` into the draft; hover a row for `open` (default app) and `copy` (its full path); right-click one for the same pair plus `copy name`, `mention in the composer` and `reveal in explorer`, or `open folder` on a directory. typing `@` in the composer searches the folder for you.
 - **inline styling** — `**bold**` and ```code``` in a reply are drawn as intended: the word goes semibold, a code span keeps the mono face on its chip, and the markers never show up as characters.
 - **history** — `up` walks back through the prompts this chat already sent, attachments and all; `down` walks forward again and, past the newest one, puts back the half-typed text it parked.
@@ -119,7 +120,7 @@ no vcpkg, no cmake. dear imgui ships in-tree under `backend/imgui/`.
 powershell -ExecutionPolicy Bypass -File tools/smoke.ps1
 ```
 
-no api key, no npm install, and nothing is written outside `tools/out`. the stubs also answer `edit ...` with a tool call and a permission request, `fail ...` with a 403, `slow ...` with a long turn and `long ...` with a 222-character url in the prose, so the permission card, the error path and the queue can be driven by hand the same way.
+no api key, no npm install, and nothing is written outside `tools/out`. the stubs also answer `edit ...` with a tool call and a permission request, `fail ...` with a 403, `slow ...` with a long turn, `huge ...` with a 400-row tool result and `long ...` with a 222-character url in the prose, so the permission card, the error path and the queue can be driven by hand the same way.
 
 ## package
 

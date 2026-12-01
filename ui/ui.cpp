@@ -2072,12 +2072,19 @@ std::string g_resumeNext;
         else if (!st.running && !st.busy && !st.msgs.empty())
         {
             // The agent is gone: crashed, or the CLI quit on its own. The
-            // notice above says why; this is the one control that helps.
+            // notice above says why; these are the controls that help. Retry
+            // restarts and puts the prompt that was in flight back in the
+            // queue, so a crash costs a click and not a retype.
             ImGui::SetCursorScreenPos(ImVec2(o.x, ImGui::GetCursorScreenPos().y));
             ImVec2 p = ImGui::GetCursorScreenPos();
+            int src = -1;
+            for (size_t k = st.msgs.size(); k > 0; k--)
+                if (st.msgs[k - 1].role == chat::Message::User) { src = (int)(k - 1); break; }
+            const float bw = 92.0f, bh = 26.0f, rw = 68.0f, gap = 8.0f;
+            float total = src >= 0 ? bw + gap + rw : bw;
+            float x = floorf(p.x + (w - total) * 0.5f);
             ImGui::PushID("restartchip");
-            const float bw = 92.0f, bh = 26.0f;
-            ImVec2 bmn(floorf(p.x + (w - bw) * 0.5f), p.y + 4.0f), bmx(bmn.x + bw, bmn.y + bh);
+            ImVec2 bmn(x, p.y + 4.0f), bmx(bmn.x + bw, bmn.y + bh);
             ImGui::SetCursorScreenPos(bmn);
             ImGui::InvisibleButton("##restart", ImVec2(bw, bh));
             bool hot = ImGui::IsItemHovered();
@@ -2089,6 +2096,32 @@ std::string g_resumeNext;
             Text(dl, g_body, 12.0f,
                  ImVec2(floorf(bmn.x + (bw - TextW(g_body, 12.0f, lbl)) * 0.5f), bmn.y + 5.0f),
                  Fade(hot ? t.Text : t.TextInactive, viewA), lbl);
+            if (src >= 0)
+            {
+                ImVec2 rmn(bmx.x + gap, bmn.y), rmx(rmn.x + rw, bmx.y);
+                ImGui::PushID("retrychip");
+                ImGui::SetCursorScreenPos(rmn);
+                ImGui::InvisibleButton("##retrydead", ImVec2(rw, bh));
+                bool rhot = ImGui::IsItemHovered();
+                bool rhit = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+                ImGui::PopID();
+                if (rhit)
+                {
+                    // Copy first: Start() recycles the message storage these
+                    // refs point into.
+                    std::string txt = st.msgs[src].text;
+                    std::vector<chat::Attachment> ats = st.msgs[src].attachments;
+                    const int before = g_startCount;
+                    StartChat();
+                    if (g_startCount != before) g_queue.push_back({ txt, ats });
+                }
+                dl->AddRectFilled(rmn, rmx, Fade(rhot ? t.ElementHover : t.Element, viewA), 13.0f);
+                dl->AddRect(rmn, rmx, Fade(LerpCol(t.Border, t.TextInactive, rhot ? 0.5f : 0.0f), viewA), 13.0f);
+                const char* rlbl = "retry";
+                Text(dl, g_body, 12.0f,
+                     ImVec2(floorf(rmn.x + (rw - TextW(g_body, 12.0f, rlbl)) * 0.5f), rmn.y + 5.0f),
+                     Fade(rhot ? t.Text : t.TextInactive, viewA), rlbl);
+            }
             ImGui::SetCursorScreenPos(ImVec2(o.x, bmx.y + 10.0f));
             ImGui::Dummy(ImVec2(w, 1.0f));
         }
