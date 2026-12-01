@@ -1912,7 +1912,11 @@ namespace chat
         if (opt.backend == Backend::Claude)
         {
             g_s.models = ClaudeModels();
-            g_s.modes = ClaudeModes();
+            // Skip all is fixed at launch (the prompt tool is an argument),
+            // so such a chat shows that one label instead of the internal
+            // bypassPermissions id, and offers nothing it cannot switch to.
+            static const std::vector<Choice> skipAll = { { "bypassPermissions", "Skip all" } };
+            g_s.modes = (mode == "bypassPermissions") ? skipAll : ClaudeModes();
             g_s.modelValue = model;
             g_s.modeValue = mode.empty() ? "default" : mode;
             if (!resume.empty())
