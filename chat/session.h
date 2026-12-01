@@ -114,6 +114,7 @@ namespace chat
         std::string about;     // one line under it
         std::string folder;    // UTF-8; empty for "none"
         int parts = 0;         // files it names
+        std::vector<std::string> files;  // their names, in prompt order
         bool ok = false;       // every one of them is readable
         bool tools[3] = { true, true, true };  // claude, opencode, oh-my-pi
     };
@@ -202,6 +203,13 @@ namespace chat
 
     // The jb by name; the shipped one when the name is empty or unknown.
     const JbInfo& FindJailbreak(const std::string& name);
+
+    // One part of a jailbreak, for the editor. folder is the jb's own
+    // folder (UTF-8), file one of its part names.
+    bool JbPartRead(const std::string& folder, const std::string& file, std::string& out, std::string& err);
+    bool JbPartWrite(const std::string& folder, const std::string& file, const std::string& text, std::string& err);
+    // Drops the cached library and the built prompts, after an edit.
+    void JailbreaksFlush();
 
     bool Start(const Options& opt, std::string& err);
     // Puts a line in the transcript: things the UI noticed that the agent never

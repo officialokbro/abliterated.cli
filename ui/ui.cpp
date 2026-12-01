@@ -98,6 +98,7 @@ namespace
     const float kHeaderH = 52.0f;       // chat header: title, context meter, status
     const ImVec2 kLauncherSize(560.0f, 404.0f);
     const ImVec2 kChatMin(900.0f, 560.0f);
+    const ImVec2 kEditSize(900.0f, 640.0f);   // the jb editor, wider than the launcher
     // Claude's launch-time permission policies, in dropdown order. The third is
     // the CLI's own bypass and can't be undone in a running session.
     const char* kClaudePermModes[] = { "default", "acceptEdits", "bypassPermissions" };
@@ -114,8 +115,26 @@ namespace
 
     // ---- launch prompt
     bool  g_promptOpen = false;
-bool  g_jbOpen = false;        // the jailbreak list is up
-float g_jbAnim = 0.0f;
+    bool  g_jbOpen = false;        // the jailbreak list is up
+    float g_jbAnim = 0.0f;
+
+    // The jailbreak editor. It edits the parts of one jb in place, so what the
+    // next launch hands over changes without a rebuild. The window grows while
+    // it is up: a prompt does not fit in the launcher's 560x404.
+    struct JbEditState
+    {
+        bool  open = false;
+        float t = 0.0f;                 // growth, 0 launcher .. 1 editor
+        std::string name, title, folder;
+        std::vector<std::string> files, text, saved;
+        int   sel = 0;
+        std::string note;
+        bool  noteBad = false;
+        bool  focus = false;            // put the caret in the text on the next frame
+    };
+    JbEditState g_jbe;
+    bool JbEditOpen(const std::string& name);   // defined with the editor, below the picker
+    std::vector<char> g_jbText;        // the InputText buffer for the selected part
     bool  g_wantSnapshot = false;
     float g_prompt = 0.0f;
     ImTextureID g_blur = 0;
@@ -4787,6 +4806,12 @@ std::string g_resumeNext;
             WipeButton("##jbfolder", f0, f1, "open folder", e, false, Glyph::Folder, false, 12.5f) && live;
         if (folderHit) g_host.OpenUrl(dir);
         ImVec2 c0(mx.x - 92.0f, mx.y - 46.0f), c1(mx.x - 22.0f, mx.y - 16.0f);
+        // Editing is per jailbreak: the one this page would launch with.
+        const chat::JbInfo& pick = chat::FindJailbreak(cur);
+        const bool canEdit = pick.name != "none" && pick.ok && !pick.files.empty();
+        ImVec2 e0(mn.x + 132.0f, mx.y - 46.0f), e1(mn.x + 210.0f, mx.y - 16.0f);
+        const bool edit = WipeButton("##jbedit", e0, e1, "edit", e, false, Glyph::None, false, 12.5f, canEdit) && live;
+        if (edit) { JbEditOpen(pick.name); return; }
         const bool close = WipeButton("##jbclose", c0, c1, "close", e, false, Glyph::None, false, 12.5f) && live;
 
         bool outside = false;
@@ -4805,6 +4830,251 @@ std::string g_resumeNext;
 
         ImGui::End();
         ImGui::PopStyleVar(2);
+    }
+
+    // ---- the jailbreak editor -------------------------------------------
+    // A part is a small text file; the editor is a plain multiline field over
+    // it, with the parts as a rail and the assembled count at the bottom. What
+    // it writes is what the next launch hands over, so saving is the whole
+    // feature — no apply step, no rebuild.
+    int JbTextResize(ImGuiInputTextCallbackData* d)
+    {
+        if (d->EventFlag == ImGuiInputTextFlags_CallbackResize)
+        {
+            std::vector<char>* v = (std::vector<char>*)d->UserData;
+            v->resize((size_t)d->BufTextLen + 1);
+            d->Buf = v->data();
+            d->BufSize = (int)v->size();
+        }
+        return 0;
+    }
+
+    void JbEditLoadText()
+    {
+        const std::string& s = g_jbe.text[(size_t)g_jbe.sel];
+        g_jbText.assign(s.begin(), s.end());
+        g_jbText.push_back(0);
+        g_jbe.focus = true;
+    }
+
+    bool JbEditOpen(const std::string& name)
+    {
+        chat::JailbreaksRefresh();
+        const chat::JbInfo& j = chat::FindJailbreak(name);
+        if (j.name == "none" || !j.ok || j.files.empty())
+        {
+            SetStatus(true, "that jailbreak has no parts to edit");
+            return false;
+        }
+        g_jbe = JbEditState();
+        g_jbe.open = true;
+        g_jbe.name = j.name;
+        g_jbe.title = j.title;
+        g_jbe.folder = j.folder;
+        g_jbe.files = j.files;
+        for (const std::string& f : j.files)
+        {
+            std::string s, err;
+            if (!chat::JbPartRead(j.folder, f, s, err))
+            {
+                g_jbe.note = f + ": " + err;
+                g_jbe.noteBad = true;
+                s = "";
+            }
+            g_jbe.text.push_back(s);
+            g_jbe.saved.push_back(s);
+        }
+        JbEditLoadText();
+        g_jbOpen = false;
+        return true;
+    }
+
+    bool JbEditDirty()
+    {
+        if (g_jbe.sel < 0 || g_jbe.sel >= (int)g_jbe.text.size()) return false;
+        return g_jbe.text[(size_t)g_jbe.sel] != g_jbe.saved[(size_t)g_jbe.sel];
+    }
+    bool JbEditAnyDirty()
+    {
+        for (size_t i = 0; i < g_jbe.text.size(); i++)
+            if (g_jbe.text[i] != g_jbe.saved[i]) return true;
+        return false;
+    }
+
+    // Writes the part that is open. A save is not a launch: nothing is rebuilt
+    // here, the next Start() assembles the prompt from these files.
+    bool JbEditSave()
+    {
+        if (g_jbe.sel < 0 || g_jbe.sel >= (int)g_jbe.files.size()) return false;
+        std::string err;
+        const std::string& body = g_jbe.text[(size_t)g_jbe.sel];
+        if (!chat::JbPartWrite(g_jbe.folder, g_jbe.files[(size_t)g_jbe.sel], body, err))
+        {
+            g_jbe.note = err;
+            g_jbe.noteBad = true;
+            return false;
+        }
+        g_jbe.saved[(size_t)g_jbe.sel] = body;
+        g_jbe.note = "saved " + g_jbe.files[(size_t)g_jbe.sel];
+        g_jbe.noteBad = false;
+        return true;
+    }
+
+    // Closing only hides it. The parts stay in memory so the frame that closes
+    // does not read a vector it just emptied; the next open starts clean.
+    void JbEditClose() { g_jbe.open = false; }
+
+    // Tokens are a rule of thumb, and the point is only "is this prompt getting
+    // long", so four characters each is close enough and never lies about size.
+    int JbTokens()
+    {
+        int chars = 0;
+        for (const std::string& s : g_jbe.text) chars += (int)s.size();
+        return chars / 4;
+    }
+
+    void JbEditorView(ImDrawList* dl, ImVec2 o, float W, float H)
+    {
+        const Theme& t = theme();
+        const float a = Clamp01(g_jbe.t * 1.6f);
+        if (a <= 0.001f || g_jbe.files.empty()) return;
+        if (g_jbe.sel < 0 || g_jbe.sel >= (int)g_jbe.text.size()) g_jbe.sel = 0;
+
+        // Esc is handled before the field is drawn. Left to the field, ImGui
+        // would treat it as cancel-edit and put the text back to what it was
+        // when the caret went in, which is not what a saved part should do.
+        std::string keepEsc;
+        if (g_jbe.open && g_jbe.t > 0.75f && ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            g_escTaken = true;
+            if (!JbEditAnyDirty()) { JbEditClose(); return; }
+            g_jbe.note = "unsaved changes: save, or close to discard";
+            g_jbe.noteBad = true;
+            keepEsc = g_jbe.text[(size_t)g_jbe.sel];   // the field cancels on Esc; this puts it back
+        }
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        const float top = kBarH + 20.0f;
+        const float railW = 186.0f;
+        const float left = 22.0f;
+        const float rx = left + railW + 18.0f;
+        const float rw = W - rx - 22.0f;
+        const float footY = H - 58.0f;
+
+        // header
+        Caps(dl, ImVec2(o.x + left, o.y + top), "JAILBREAK", a);
+        ImVec2 namePos(o.x + left + 96.0f, o.y + top - 1.0f);
+        Text(dl, g_semi, 13.0f, namePos, Fade(t.Text, a), g_jbe.title.c_str());
+        std::string path = Ellipsize(g_mono, 11.0f, g_jbe.folder, rw - 40.0f);
+        Text(dl, g_mono, 11.0f, ImVec2(o.x + rx, o.y + top + 1.0f), Fade(t.TextInactive, a), path.c_str());
+
+        // the parts rail
+        const float ry = o.y + top + 30.0f;
+        ImGui::SetCursorScreenPos(ImVec2(o.x + left, ry));
+        ImGui::BeginChild("##jbrail", ImVec2(railW, footY - ry - 12.0f), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoScrollbar);
+        for (size_t i = 0; i < g_jbe.files.size(); i++)
+        {
+            const bool on = (int)i == g_jbe.sel;
+            const bool dirty = g_jbe.text[i] != g_jbe.saved[i];
+            ImVec2 r0 = ImGui::GetCursorScreenPos();
+            ImGui::PushID((int)i);
+            ImGui::InvisibleButton("##part", ImVec2(railW, 32.0f));
+            const bool hot = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && (int)i != g_jbe.sel)
+            {
+                g_jbe.sel = (int)i;
+                JbEditLoadText();
+            }
+            ImGui::PopID();
+            ImVec2 r1(r0.x + railW, r0.y + 30.0f);
+            if (on || hot) dl->AddRectFilled(r0, r1, Fade(on ? t.Element : t.ElementHover, a));
+            Text(dl, g_mono, 12.0f, ImVec2(r0.x + 10.0f, r0.y + 8.0f),
+                 Fade(on ? t.Text : t.TextInactive, a), g_jbe.files[i].c_str());
+            if (dirty)
+                dl->AddCircleFilled(ImVec2(r1.x - 12.0f, r0.y + 15.0f), 3.0f, Fade(t.Accent, a));
+        }
+        ImGui::EndChild();
+
+        // the text
+        const float tx = o.x + rx, ty = ry;
+        const float tw = rw, th = footY - ty - 12.0f;
+        ImGui::SetCursorScreenPos(ImVec2(tx, ty));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::ColorConvertU32ToFloat4(Fade(t.Element, a)));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(Fade(t.Border, a)));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+        ImGui::BeginChild("##jbtext", ImVec2(tw, th), ImGuiChildFlags_Borders);
+        {
+            const int lines = 1 + (int)std::count(g_jbText.begin(), g_jbText.end() - 1, '\n');
+            const float lh = ImGui::GetTextLineHeight();
+            // Tall enough for the text, or for the whole box when the text is
+            // short: a click in the empty half should put the caret in it.
+            float ih = lh * (float)(lines + 2);
+            const float avail = ImGui::GetContentRegionAvail().y;
+            if (ih < avail - 8.0f) ih = avail - 8.0f;
+            ImGui::PushFont(g_mono, 12.5f);
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Fade(t.Text, a)));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+            if (g_jbe.focus) { ImGui::SetKeyboardFocusHere(); g_jbe.focus = false; }
+            ImGui::InputTextMultiline("##text", g_jbText.data(), g_jbText.size(),
+                                      ImVec2(tw - 32.0f, ih),
+                                      ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackResize,
+                                      JbTextResize, &g_jbText);
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor(4);
+            ImGui::PopFont();
+            g_jbe.text[(size_t)g_jbe.sel] = std::string(g_jbText.data());
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+
+        // footer
+        const bool live = g_jbe.open && g_jbe.t > 0.75f;
+        ImGui::SetCursorScreenPos(ImVec2(o.x + left, footY + 10.0f));
+        const bool save = WipeButton("##jbsave", ImVec2(o.x + left, footY + 10.0f),
+                                     ImVec2(o.x + left + 84.0f, footY + 40.0f), "save", a, true,
+                                     Glyph::None, false, 13.0f, JbEditDirty()) && live;
+        const bool revert = WipeButton("##jbrevert", ImVec2(o.x + left + 94.0f, footY + 10.0f),
+                                       ImVec2(o.x + left + 178.0f, footY + 40.0f), "revert", a, false,
+                                       Glyph::None, false, 13.0f, JbEditDirty()) && live;
+        const bool close = WipeButton("##jbcloseed", ImVec2(o.x + W - 22.0f - 84.0f, footY + 10.0f),
+                                      ImVec2(o.x + W - 22.0f, footY + 40.0f), "close", a, false,
+                                      Glyph::None, false, 13.0f, true) && live;
+
+        char stat[256];
+        if (g_jbe.note.empty())
+            snprintf(stat, sizeof(stat), "%d parts  .  about %d tokens", (int)g_jbe.files.size(), JbTokens());
+        else
+            snprintf(stat, sizeof(stat), "%s", g_jbe.note.c_str());
+        std::string st = Ellipsize(g_body, 12.0f, stat, rw - 220.0f);
+        Text(dl, g_body, 12.0f, ImVec2(o.x + left + 194.0f, footY + 20.0f),
+             Fade(g_jbe.noteBad ? t.Risky : t.TextInactive, a), st.c_str());
+
+        if (save) JbEditSave();
+        if (revert && JbEditDirty())
+        {
+            g_jbe.text[(size_t)g_jbe.sel] = g_jbe.saved[(size_t)g_jbe.sel];
+            JbEditLoadText();
+            g_jbe.note = "reverted";
+            g_jbe.noteBad = false;
+        }
+        if ((live && ImGui::IsKeyPressed(ImGuiKey_S, false) && ImGui::GetIO().KeyCtrl) && JbEditDirty()) JbEditSave();
+        if (close)
+        {
+            if (JbEditAnyDirty()) { g_jbe.note = "unsaved changes: save, or close again to discard"; g_jbe.noteBad = true; }
+            else JbEditClose();
+        }
+        if (!keepEsc.empty() && g_jbe.text[(size_t)g_jbe.sel] != keepEsc)
+        {
+            g_jbe.text[(size_t)g_jbe.sel] = keepEsc;
+            JbEditLoadText();
+        }
+        ImGui::PopStyleVar();
     }
 }
 
@@ -4845,8 +5115,18 @@ void ui::WindowSize(float* w, float* h)
 {
     // Ease the size, not the progress, so the window glides and settles.
     float e = EaseF(Ease::InOutCubic, g_expand);
-    *w = floorf(kLauncherSize.x + (g_chatSize.x - kLauncherSize.x) * e + 0.5f);
-    *h = floorf(kLauncherSize.y + (g_chatSize.y - kLauncherSize.y) * e + 0.5f);
+    float w0 = kLauncherSize.x + (g_chatSize.x - kLauncherSize.x) * e;
+    float h0 = kLauncherSize.y + (g_chatSize.y - kLauncherSize.y) * e;
+    // The editor only opens from the launcher and needs room a prompt can
+    // scroll in, so the size grows from the launcher, not from the chat.
+    const float et = EaseF(Ease::InOutCubic, g_jbe.t);
+    if (et > 0.0f)
+    {
+        w0 += (kEditSize.x - kLauncherSize.x) * et;
+        h0 += (kEditSize.y - kLauncherSize.y) * et;
+    }
+    *w = floorf(w0 + 0.5f);
+    *h = floorf(h0 + 0.5f);
 }
 
 void ui::Draw()
@@ -4893,6 +5173,14 @@ void ui::Draw()
     }
 
 
+    // Editor growth: quicker than the chat, since it is a tool not a place.
+    {
+        const float et = g_jbe.open ? 1.0f : 0.0f;
+        if (!theme().Animations) g_jbe.t = et;
+        else if (g_jbe.t < et) g_jbe.t = VMin(et, g_jbe.t + Dt() / 0.3f);
+        else if (g_jbe.t > et) g_jbe.t = VMax(et, g_jbe.t - Dt() / 0.25f);
+    }
+
     // Window growth: ~0.55s each way.
     float target = g_chatMode ? 1.0f : 0.0f;
     if (!theme().Animations) g_expand = target;
@@ -4920,6 +5208,7 @@ void ui::Draw()
         ImVec2 o = ImGui::GetWindowPos();
         float W = ImGui::GetWindowSize().x, H = ImGui::GetWindowSize().y;
 
+        // The editor replaces the launcher, so it must stay live while it is up.
         ImGui::BeginDisabled(g_promptOpen || g_jbOpen);
         ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.0f);
 
@@ -4929,7 +5218,12 @@ void ui::Draw()
         // Launcher fades out over the first part of the growth, chat in over the last.
         float la = 1.0f - Clamp01(g_expand * 2.2f);
         float ca = EaseF(Ease::OutCubic, Clamp01((g_expand - 0.45f) / 0.55f));
-        if (la > 0.001f)
+        if (g_jbe.open)
+        {
+            g_viewAlpha = 1.0f;
+            JbEditorView(dl, o, W, H);
+        }
+        else if (la > 0.001f)
         {
             g_viewAlpha = la;
             ImGui::BeginDisabled(g_chatMode);
@@ -4984,7 +5278,11 @@ void ui::Draw()
         StartChat();
     // Tab switching never touches the draft, so it works while typing too.
     // Ctrl+J lists the jailbreaks from the launcher.
-    if (!g_chatMode && !g_promptOpen && !g_jbOpen && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_J, false))
+    // Ctrl+E edits the jailbreak this page would launch with.
+    if (!g_chatMode && !g_promptOpen && !g_jbOpen && !g_jbe.open && io.KeyCtrl &&
+        ImGui::IsKeyPressed(ImGuiKey_E, false))
+        JbEditOpen(JbFor(g_set.tool));
+    if (!g_chatMode && !g_promptOpen && !g_jbOpen && !g_jbe.open && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_J, false))
     {
         chat::JailbreaksRefresh();
         g_jbOpen = true;

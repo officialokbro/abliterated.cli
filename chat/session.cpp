@@ -1702,6 +1702,11 @@ namespace chat
             for (int t = 0; t < 3; t++) shipped.tools[t] = man.tools[t];
             std::vector<std::wstring> parts;
             shipped.ok = JbParts(parts) && !parts.empty();   // extracts on first use
+            for (const std::wstring& p : parts)
+            {
+                size_t slash = p.find_last_of(L'\\');
+                shipped.files.push_back(Narrow(slash == std::wstring::npos ? p : p.substr(slash + 1)));
+            }
             out.push_back(shipped);
 
             WIN32_FIND_DATAW fd;
@@ -1722,6 +1727,7 @@ namespace chat
                 j.about = m.about;
                 j.folder = Narrow(dir);
                 j.parts = (int)m.parts.size();
+                j.files = m.parts;
                 j.ok = true;
                 for (int t = 0; t < 3; t++) j.tools[t] = m.tools[t];
                 for (const std::string& f : m.parts)
@@ -1903,6 +1909,37 @@ namespace chat
     void JailbreaksRefresh()
     {
         JbCacheClear();
+    }
+
+    void JailbreaksFlush()
+    {
+        JbCacheClear();
+    }
+
+    // The editor's two file operations. A part is one small text file inside the
+    // jb's folder; writing it is all it takes to change what the next session
+    // hands over, because the prompt is assembled on launch, not baked in.
+    bool JbPartRead(const std::string& folder, const std::string& file, std::string& out, std::string& err)
+    {
+        out.clear();
+        err.clear();
+        if (folder.empty() || file.empty()) { err = "no file"; return false; }
+        const std::wstring path = Wide(folder) + L"\\" + Wide(file);
+        if (!Exists(path)) { err = "not on disk"; return false; }
+        out = ReadAll(path);
+        if (out.empty()) { err = "couldn't read it"; return false; }
+        return true;
+    }
+
+    bool JbPartWrite(const std::string& folder, const std::string& file, const std::string& text, std::string& err)
+    {
+        err.clear();
+        if (folder.empty() || file.empty()) { err = "no file"; return false; }
+        if (text.empty()) { err = "a part can't be empty"; return false; }
+        const std::wstring path = Wide(folder) + L"\\" + Wide(file);
+        if (!WriteAll(path, text.data(), text.size())) { err = "couldn't write it"; return false; }
+        JbCacheClear();
+        return true;
     }
 
     const JbInfo& FindJailbreak(const std::string& name)
