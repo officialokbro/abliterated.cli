@@ -1782,6 +1782,17 @@ std::string g_resumeNext;
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
         ImGui::BeginChild("##msgs", ImVec2(mx.x - mn.x, mx.y - mn.y), 0, ImGuiWindowFlags_NoBackground);
         bool stick = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 30.0f;
+        // A resize re-wraps the text and changes how much of it fits, which
+        // leaves a view that was pinned to the bottom short of it - the newest
+        // card ends up clipped behind the composer and a `latest` pill appears
+        // at it. Whoever was at the bottom stays there.
+        static ImVec2 lastSize(0.0f, 0.0f);
+        static bool lastStick = true;
+        ImVec2 size = ImGui::GetWindowSize();
+        bool resized = size.x != lastSize.x || size.y != lastSize.y;
+        lastSize = size;
+        if (resized && lastStick) g_forceScroll = true;
+        lastStick = stick;
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
         float full = ImGui::GetWindowWidth();
