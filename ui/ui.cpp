@@ -608,6 +608,21 @@ std::string g_resumeNext;
         return s;
     }
 
+    // The last folders the app opened, newest first, so the picker is one click
+    // instead of retyping a path. The current one moves to the front rather
+    // than being added twice.
+    void NoteRecentFolder()
+    {
+        if (!g_set.folder[0]) return;
+        int at = -1;
+        for (int i = 0; i < g_set.recentN; i++)
+            if (strcmp(g_set.recent[i], g_set.folder) == 0) { at = i; break; }
+        const int top = at >= 0 ? at : VMin(g_set.recentN, 4);
+        for (int k = top; k > 0; k--)
+            memcpy(g_set.recent[k], g_set.recent[k - 1], sizeof(g_set.recent[0]));
+        snprintf(g_set.recent[0], sizeof(g_set.recent[0]), "%s", g_set.folder);
+        if (at < 0 && g_set.recentN < 5) g_set.recentN++;
+    }
     // Starts the chat for the launcher's tool, or restarts the open chat's tool
     // (New chat, or reopening a past session with `resume`).
     void StartChat(const std::string& resume = std::string())
@@ -659,7 +674,9 @@ std::string g_resumeNext;
         g_renameId.clear();
         g_effortCheckedRev = -1;
         SetStatus(false, "chat open");
+        NoteRecentFolder();
     }
+
 
     // Live model / mode changes from the chat strip also update the launcher's
     // saved choice, so the next chat starts the same way.
@@ -1020,13 +1037,58 @@ std::string g_resumeNext;
         ImDrawList* dl = ImGui::GetWindowDrawList();
         float a = PageFade();
         ImVec2 p = ImGui::GetCursorScreenPos();
-        const float h = 30.0f, bw = 92.0f;
-        ImVec2 mn = p, mx(p.x + w - bw - 8.0f, p.y + h);
+        const float h = 30.0f, bw = 92.0f, rw = 28.0f;
+        // [path box] [clock] [browse], so neither button sits on the other.
+        ImVec2 bmn(p.x + w - bw, p.y);
+        ImVec2 rmn(bmn.x - 6.0f - rw, p.y), rmx(rmn.x + rw, p.y + h);
+        ImVec2 mn = p, mx(rmn.x - 6.0f, p.y + h);
         dl->AddRectFilled(mn, mx, Fade(t.Element, a));
         dl->AddRect(mn, mx, Fade(t.Border, a));
         std::string shown = g_set.folder[0] ? Ellipsize(g_mono, 12.5f, g_set.folder, mx.x - mn.x - 20.0f) : "(home folder)";
         Text(dl, g_mono, 12.5f, ImVec2(mn.x + 10.0f, mn.y + 8.0f), Fade(g_set.folder[0] ? t.Text : t.TextInactive, a), shown.c_str());
-        if (WipeButton("##browse", ImVec2(mx.x + 8.0f, p.y), ImVec2(p.x + w, p.y + h), "Browse", a, false,
+        // The clock beside the box: the folders opened before, newest first.
+        // A path typed once should not have to be typed again.
+        const bool haveRecent = g_set.recentN > 0;
+        ImGui::SetCursorScreenPos(rmn);
+        ImGui::InvisibleButton("##recentfolders", ImVec2(rw, h));
+        const bool rhot = ImGui::IsItemHovered() && haveRecent;
+        const bool rclick = ImGui::IsItemClicked(ImGuiMouseButton_Left) && haveRecent;
+        dl->AddRectFilled(rmn, rmx, Fade(rhot ? t.ElementHover : t.Element, a));
+        dl->AddRect(rmn, rmx, Fade(t.Border, a));
+        {
+            ImVec2 gc((rmn.x + rmx.x) * 0.5f - 0.5f, (rmn.y + rmx.y) * 0.5f);
+            DrawGlyph(dl, Glyph::Clock, ImVec2(gc.x - 7.0f, gc.y - 7.0f), ImVec2(gc.x + 7.0f, gc.y + 7.0f),
+                      Fade(haveRecent ? (rhot ? t.Text : t.TextInactive) : t.TextInactive, a * (haveRecent ? 1.0f : 0.35f)));
+        }
+        if (rclick)
+        {
+            // Under the box, not the clock: the window is only 700 wide, and a list
+            // of paths has to fit inside it.
+            ImGui::SetNextWindowPos(ImVec2(mn.x, rmx.y + 4.0f));
+            ImGui::OpenPopup("##recentfolders");
+        }
+        // Same stock-popup painting as the file row menu, so the list does not
+        // let the page behind it show through.
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, Fade(t.Section, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, Fade(t.Border, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 3.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
+        if (ImGui::BeginPopup("##recentfolders"))
+        {
+            for (int i = 0; i < g_set.recentN && i < 5; i++)
+            {
+                std::string lbl = Ellipsize(g_mono, 12.5f, g_set.recent[i], 420.0f);
+                ImGui::PushID(i);
+                if (ImGui::Selectable(lbl.c_str()))
+                    snprintf(g_set.folder, sizeof(g_set.folder), "%s", g_set.recent[i]);
+                ImGui::PopID();
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleVar(3);
+        ImGui::PopStyleColor(2);
+        if (WipeButton("##browse", bmn, ImVec2(p.x + w, p.y + h), "Browse", a, false,
                        Glyph::Folder, false, 13.0f) && g_host.PickFolder)
         {
             char out[520];

@@ -314,6 +314,12 @@ static void LoadSettings()
         // and "skip all" is what the struct defaults to, so an upgrade keeps the
         // behaviour the user actually had.
         else if (sscanf_s(line, "claudePerm=%d", &v) == 1) s.claudePerm = v;
+        else if (strncmp(line, "recent", 6) == 0 && line[6] >= '0' && line[6] <= '4' && line[7] == '=')
+        {
+            const int i = line[6] - '0';
+            snprintf(s.recent[i], sizeof(s.recent[0]), "%s", line + 8);
+            if (s.recentN < i + 1) s.recentN = i + 1;
+        }
         else if (sscanf_s(line, "skipPrompt=%d", &v) == 1) s.skipPrompt = v != 0;
         else if (sscanf_s(line, "chatW=%d", &v) == 1) s.chatW = v;
         else if (sscanf_s(line, "chatH=%d", &v) == 1) s.chatH = v;
@@ -350,6 +356,14 @@ static std::string SettingsText()
              s.claudeModelId, s.claudePerm, s.chatW, s.chatH, s.winPos ? 1 : 0, s.winX, s.winY,
              s.reduceMotion ? 1 : 0, s.folder);
     std::string out = head;
+    for (int i = 0; i < s.recentN && i < 5; i++)
+    {
+        out += "recent";
+        out += (char)('0' + i);
+        out += '=';
+        out += s.recent[i];
+        out += '\n';
+    }
     for (const auto& e : s.efforts)
     {
         out += "effort:";

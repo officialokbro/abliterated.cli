@@ -57,6 +57,10 @@ namespace ui
         // the work is shown, and nothing should touch the folder unasked
         // because a default said so.
         int  claudePerm = 0;
+        // Folders launched into, newest first, so the picker does not have to be
+        // retyped. recentN says how many of the five are live.
+        char recent[5][520] = {};
+        int  recentN = 0;
         int  chatW = 0, chatH = 0;    // the chat's size, once the user has resized it
         // Where the window was, in screen pixels, so it opens where it was
         // left. winPos says whether there is a position to trust yet.
