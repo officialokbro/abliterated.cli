@@ -1543,8 +1543,19 @@ namespace chat
                 {
                     if (!haveRes || !haveDir) return false;
                     path = dir + L"\\" + d.name;
-                    if (FileFirstLine(path) != FirstLine(data, size) && !WriteAll(path, data, size))
-                        return false;
+                    if (FileFirstLine(path) != FirstLine(data, size))
+                    {
+                        // A build that bumps the marker replaces the on-disk
+                        // copy. Keep the old text once, so edits made in the
+                        // app's jb folder are not eaten by an update.
+                        const std::wstring bak = path + L".bak";
+                        if (!Exists(bak))
+                        {
+                            const std::string old = ReadAll(path);
+                            if (!old.empty()) WriteAll(bak, old.data(), old.size());
+                        }
+                        if (!WriteAll(path, data, size)) return false;
+                    }
                 }
                 parts.push_back(path);
             }
