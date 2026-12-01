@@ -4161,7 +4161,10 @@ std::string g_resumeNext;
         ImGui::PopFont();
 
         int fire = -1;
-        for (int r = 0; r < shown; r++)
+        // A query that matches nothing leaves the list empty while `shown` stays
+        // at 1 so the placeholder has a home - so the row loop has to stop at the
+        // list, not at the space reserved for it.
+        for (int r = 0; r < shown && g_palTop + r < n; r++)
         {
             int k = g_palTop + r;
             ImVec2 rmn(x0 + 1.0f, y0 + inH + r * rh), rmx(x0 + w - 1.0f, rmn.y + rh);
