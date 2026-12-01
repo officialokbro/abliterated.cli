@@ -10,6 +10,19 @@ public class FakeClaude
     static volatile bool s_eof = false;
 
     static void Out(string s) { Console.Out.Write(s + "\n"); Console.Out.Flush(); }
+
+    // JSON string escaping for paths: backslashes, quotes, control chars.
+    static string Esc(string s)
+    {
+        var b = new System.Text.StringBuilder();
+        foreach (char c in s)
+        {
+            if (c == '"' || c == '\\') b.Append('\\').Append(c);
+            else if (c < 0x20) b.Append("\\u").Append(((int)c).ToString("x4"));
+            else b.Append(c);
+        }
+        return b.ToString();
+    }
     static void Pause(int ms) { Thread.Sleep(ms); }
 
     static void Reader()
@@ -95,7 +108,7 @@ public class FakeClaude
             }
 
             Pause(120);
-            Out("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"fake-session-1\",\"model\":\"claude-opus-4-7\",\"cwd\":\"C:\\\\Users\\\\Vincent\"}");
+            Out("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"fake-session-1\",\"model\":\"claude-opus-4-7\",\"cwd\":\"" + Esc(System.Environment.CurrentDirectory) + "\"}");
             Out("{\"type\":\"stream_event\",\"api_message_id\":\"m" + turn + "\",\"event\":{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}}");
             Pause(120);
             Out("{\"type\":\"stream_event\",\"api_message_id\":\"m" + turn + "\",\"event\":{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Turn " + turn + ": the drain loop drops items when the queue is full, so a retry with a small sleep is the least invasive fix.\"}}}");
