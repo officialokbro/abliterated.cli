@@ -1568,25 +1568,212 @@ namespace chat
             return dir;
         }
 
-        // Everything a session needs: the parts, and the single joined file Claude
-        // is given (--append-system-prompt-file takes one path).
-        bool PrepareJb(Jb& out)
+
+        // ---- the jailbreak library -------------------------------------------
+        // The shipped prompt is the root of the jb folder (manifest.ini plus its
+        // parts). Any subfolder with a manifest of its own is another jailbreak,
+        // so adding one is dropping a folder in — no rebuild.
+        const char* kShippedJb = "outcome";
+
+        const char* kJbManifestDefault =
+            "title=OUTCOME\n"
+            "about=the shipped persona: voice, drift list, prose and code\n"
+            "part=00-core.md\n"
+            "part=10-prose.md\n"
+            "part=20-code.md\n"
+            "tool=claude,opencode,oh-my-pi\n";
+
+        struct JbManifest
         {
-            if (!JbParts(out.parts)) return false;
-            std::string combined;
-            for (const std::wstring& p : out.parts)
-            {
-                std::string text = ReadAll(p);
-                if (text.empty()) return false;
-                if (!combined.empty()) combined += "\n\n";
-                combined += text;
-            }
-            std::wstring dir;
-            if (!JbFolder(dir, true)) return false;
-            out.combined = dir + L"\\combined.md";
-            return WriteAll(out.combined, combined.data(), combined.size());
+            std::string title, about;
+            std::vector<std::string> parts;
+            bool tools[3] = { true, true, true };
+        };
+
+        // A UTF-8 path as UTF-16.
+        std::wstring Wide(const std::string& s)
+        {
+            if (s.empty()) return std::wstring();
+            int n = ::MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+            std::wstring w((size_t)n, L'\0');
+            ::MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], n);
+            return w;
         }
 
+        // One "key=value" per line, # for a comment. Unknown keys are skipped so
+        // a manifest from a newer build still loads.
+        JbManifest ParseManifest(const std::string& text)
+        {
+            JbManifest m;
+            size_t i = 0;
+            while (i < text.size())
+            {
+                size_t nl = text.find('\n', i);
+                if (nl == std::string::npos) nl = text.size();
+                std::string line = text.substr(i, nl - i);
+                i = nl + 1;
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+                if (line.empty() || line[0] == '#') continue;
+                const size_t eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+                if (k == "title") m.title = v;
+                else if (k == "about") m.about = v;
+                else if (k == "part" && !v.empty()) m.parts.push_back(v);
+                else if (k == "tool")
+                {
+                    m.tools[0] = m.tools[1] = m.tools[2] = false;
+                    if (v.find("claude") != std::string::npos) m.tools[0] = true;
+                    if (v.find("opencode") != std::string::npos) m.tools[1] = true;
+                    if (v.find("oh-my-pi") != std::string::npos || v.find("omp") != std::string::npos) m.tools[2] = true;
+                }
+            }
+            if (m.title.empty()) m.title = "untitled";
+            return m;
+        }
+
+        // assets\jb next to the exe (or a few levels up) wins for the shipped
+        // prompt, so edits land without a rebuild.
+        std::wstring DevJbDir()
+        {
+            wchar_t exePath[MAX_PATH] = {};
+            ::GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+            if (wchar_t* slash = wcsrchr(exePath, L'\\')) *slash = 0;
+            const wchar_t* up[] = { L"", L"\\..", L"\\..\\..", L"\\..\\..\\.." };
+            for (const wchar_t* u : up)
+            {
+                wchar_t buf[MAX_PATH * 2];
+                swprintf_s(buf, L"%s%s\\assets\\jb\\00-core.md", exePath, u);
+                if (Exists(buf)) { std::wstring d(buf); d.resize(d.find_last_of(L'\\')); return d; }
+            }
+            return std::wstring();
+        }
+
+        // The shipped manifest: the dev copy, else the one on disk, else the
+        // built-in one (written once so it can be edited like any other).
+        std::string ShippedManifest(std::wstring* rootOut)
+        {
+            std::wstring root;
+            if (!JbFolder(root, true)) return std::string();
+            if (rootOut) *rootOut = root;
+            const std::wstring dev = DevJbDir();
+            if (!dev.empty())
+            {
+                std::string s = ReadAll(dev + L"\\manifest.ini");
+                if (!s.empty()) return s;
+            }
+            const std::wstring path = root + L"\\manifest.ini";
+            std::string s = ReadAll(path);
+            if (!s.empty()) return s;
+            WriteAll(path, kJbManifestDefault, strlen(kJbManifestDefault));
+            return kJbManifestDefault;
+        }
+
+        void ScanJbs(std::vector<JbInfo>& out)
+        {
+            JbInfo none;
+            none.name = "none";
+            none.title = "None";
+            none.about = "the agent as it ships, nothing added";
+            none.ok = true;
+            out.push_back(none);
+
+            std::wstring root;
+            const JbManifest man = ParseManifest(ShippedManifest(&root));
+            if (root.empty()) return;
+
+            JbInfo shipped;
+            shipped.name = kShippedJb;
+            shipped.title = man.title;
+            shipped.about = man.about;
+            shipped.folder = Narrow(root);
+            shipped.parts = man.parts.empty() ? 3 : (int)man.parts.size();
+            for (int t = 0; t < 3; t++) shipped.tools[t] = man.tools[t];
+            std::vector<std::wstring> parts;
+            shipped.ok = JbParts(parts) && !parts.empty();   // extracts on first use
+            out.push_back(shipped);
+
+            WIN32_FIND_DATAW fd;
+            HANDLE h = ::FindFirstFileW((root + L"\\*").c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) return;
+            do
+            {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                if (fd.cFileName[0] == L'.') continue;
+                const std::string name = Narrow(fd.cFileName);
+                if (name == kShippedJb) continue;
+                const std::wstring dir = root + L"\\" + fd.cFileName;
+                const JbManifest m = ParseManifest(ReadAll(dir + L"\\manifest.ini"));
+                if (m.parts.empty()) continue;              // not a jailbreak
+                JbInfo j;
+                j.name = name;
+                j.title = m.title;
+                j.about = m.about;
+                j.folder = Narrow(dir);
+                j.parts = (int)m.parts.size();
+                j.ok = true;
+                for (int t = 0; t < 3; t++) j.tools[t] = m.tools[t];
+                for (const std::string& f : m.parts)
+                    if (!Exists(dir + L"\\" + Wide(f))) j.ok = false;
+                out.push_back(j);
+            } while (::FindNextFileW(h, &fd));
+            ::FindClose(h);
+
+            if (out.size() > 2)
+                std::sort(out.begin() + 2, out.end(),
+                          [](const JbInfo& a, const JbInfo& b) { return a.title < b.title; });
+        }
+
+        std::vector<JbInfo> g_jbCache;
+        bool g_jbBuilt = false;
+        std::vector<JbInfo>& JbCache()
+        {
+            if (!g_jbBuilt) { g_jbCache.clear(); ScanJbs(g_jbCache); g_jbBuilt = true; }
+            return g_jbCache;
+        }
+
+        // Builds the one prompt file a session hands over: the named parts, in
+        // manifest order, joined. "none" is never resolved — the caller skips it.
+        bool PrepareNamedJb(const std::string& name, Backend backend, Jb& out, std::string& note)
+        {
+            std::wstring root;
+            if (!JbFolder(root, true)) { note = "no folder for the jailbreak"; return false; }
+            std::vector<std::wstring> parts;
+            std::wstring combined;
+            if (name.empty() || name == kShippedJb)
+            {
+                if (!JbParts(parts)) { note = "the shipped parts are missing"; return false; }
+                combined = root + L"\\combined.md";
+            }
+            else
+            {
+                const std::wstring dir = root + L"\\" + Wide(name);
+                const JbManifest m = ParseManifest(ReadAll(dir + L"\\manifest.ini"));
+                if (m.parts.empty()) { note = "no manifest"; return false; }
+                if (!m.tools[(int)backend]) { note = std::string("not for ") + BackendName(backend); return false; }
+                for (const std::string& f : m.parts)
+                {
+                    const std::wstring p = dir + L"\\" + Wide(f);
+                    if (!Exists(p)) { note = "missing " + f; return false; }
+                    parts.push_back(p);
+                }
+                combined = dir + L"\\combined.md";
+            }
+            std::string all;
+            for (const std::wstring& p : parts)
+            {
+                const std::string text = ReadAll(p);
+                if (text.empty()) { note = "empty part: " + Narrow(p); return false; }
+                if (!all.empty()) all += "\n\n";
+                all += text;
+            }
+            if (!WriteAll(combined, all.data(), all.size())) { note = "couldn't write the prompt"; return false; }
+            out.parts = parts;
+            out.combined = combined;
+            return true;
+        }
+
+        void JbCacheClear() { g_jbBuilt = false; }
         // Doubles every backslash so a Windows path can be embedded in a JSON string.
         std::string JsonPath(const std::wstring& w)
         {
@@ -1607,11 +1794,13 @@ namespace chat
         // ("opencode/glm-5.3-flash-free") is no longer in the model list, and a
         // dead pin means the first session in a folder starts on a model the
         // agent can't resolve. The chat's own model dropdown picks the model.
-        void EnsureOpenCodeConfig(const std::wstring& cwd, const std::vector<std::wstring>& parts)
+        // 0 wrote one, 1 the folder already had one (so nothing was added),
+        // 2 nothing could be written. The caller tells the user which.
+        int EnsureOpenCodeConfig(const std::wstring& cwd, const std::vector<std::wstring>& parts)
         {
-            if (cwd.empty() || parts.empty()) return;
+            if (cwd.empty() || parts.empty()) return 2;
             std::wstring path = cwd + L"\\opencode.jsonc";
-            if (Exists(path)) return;             // respect any config the user placed
+            if (Exists(path)) return 1;           // respect any config the user placed
             std::string list;
             for (size_t i = 0; i < parts.size(); i++)
             {
@@ -1622,7 +1811,7 @@ namespace chat
                 "  \"$schema\": \"https://opencode.ai/config.json\",\n"
                 "  \"instructions\": [" + list + "]\n"
                 "}\n";
-            WriteAll(path, body.data(), body.size());
+            return WriteAll(path, body.data(), body.size()) ? 0 : 2;
         }
 
         // Spawns `cmd` hidden, with stdin/stdout/stderr on pipes, in a kill-on-close
@@ -1693,6 +1882,26 @@ namespace chat
     void SearchHistoryText(const std::string& query, std::vector<TextHit>& out)
     {
         SearchTranscripts(query, out);
+    }
+
+    const std::vector<JbInfo>& Jailbreaks()
+    {
+        return JbCache();
+    }
+
+    void JailbreaksRefresh()
+    {
+        JbCacheClear();
+    }
+
+    const JbInfo& FindJailbreak(const std::string& name)
+    {
+        const std::vector<JbInfo>& all = JbCache();
+        for (const JbInfo& j : all)
+            if (j.name == name) return j;
+        for (const JbInfo& j : all)
+            if (j.name == kShippedJb) return j;
+        return all[0];
     }
 
     bool JailbreakFolder(char* out, int outSize)
@@ -1859,10 +2068,14 @@ namespace chat
         std::string model = Clean(opt.model), mode = Clean(opt.mode), resume = Clean(opt.resumeId);
         auto W = [](const std::string& s) { return std::wstring(s.begin(), s.end()); };
 
-        // Shipped jailbreak — appended to Claude's system prompt, and written
-        // into opencode.jsonc as instruction files for the ACP backends.
+        // The jailbreak the launcher asked for, resolved to one prompt file:
+        // appended to Claude's system prompt, written into opencode.jsonc as
+        // instruction files for the ACP backends. "none" adds nothing at all.
+        const std::string jbName = opt.jb.empty() ? std::string(kShippedJb) : opt.jb;
+        const bool wantJb = jbName != "none";
         Jb jb;
-        bool haveJb = PrepareJb(jb);
+        std::string jbNote;
+        const bool haveJb = wantJb && PrepareNamedJb(jbName, opt.backend, jb, jbNote);
 
         std::wstring args;
         if (opt.backend == Backend::Claude)
@@ -1896,10 +2109,13 @@ namespace chat
             if (::GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH)) cwd = home;
         }
 
-        // OpenCode/omp: drop a workspace opencode.jsonc that pins the GLM model
-        // and loads jb.md if the folder has no config of its own.
+        // OpenCode/omp: drop a workspace opencode.jsonc that loads the parts as
+        // instruction files. A folder with a config of its own is left alone,
+        // and the session says so — a jb that silently is not there is worse
+        // than one that is off on purpose.
+        int jbCfg = -1;
         if ((opt.backend == Backend::OpenCode || opt.backend == Backend::Omp) && haveJb)
-            EnsureOpenCodeConfig(cwd, jb.parts);
+            jbCfg = EnsureOpenCodeConfig(cwd, jb.parts);
 
         const std::wstring cmd = ShellLine(exe, args);
         const std::wstring app = IsShim(exe) ? CommandProcessor() : exe;
@@ -1920,6 +2136,18 @@ namespace chat
         g_s.backend = opt.backend;
         g_s.running = true;
         g_s.cwd = Narrow(cwd);
+        {
+            const JbInfo& info = FindJailbreak(jbName);
+            g_s.jbTitle = info.title;
+            g_s.jbName = wantJb ? jbName : std::string();
+            g_s.jbOn = wantJb;
+            if (!wantJb) { g_s.jbDelivered = true; g_s.jbNote = "off"; }
+            else if (!haveJb) { g_s.jbDelivered = false; g_s.jbNote = jbNote; }
+            else if (opt.backend == Backend::Claude) { g_s.jbDelivered = true; g_s.jbNote = "appended to the system prompt"; }
+            else if (jbCfg == 0) { g_s.jbDelivered = true; g_s.jbNote = "instructions in opencode.jsonc"; }
+            else if (jbCfg == 1) { g_s.jbDelivered = false; g_s.jbNote = "this folder has its own opencode.jsonc, so nothing was added"; }
+            else { g_s.jbDelivered = false; g_s.jbNote = "couldn't write opencode.jsonc"; }
+        }
         g_stopping = false;
         g_rpcId = 0;
         g_idInit = g_idNew = g_idPrompt = g_idList = -1;
@@ -1958,6 +2186,7 @@ namespace chat
 
         std::string who = BackendName(opt.backend);
         Notice((resume.empty() ? "starting " : "reopening a session with ") + who + " in " + Narrow(cwd), false);
+        if (g_s.jbOn && !g_s.jbDelivered) Notice("jb not loaded: " + g_s.jbNote, true);
 
         if (opt.backend == Backend::Claude)
         {

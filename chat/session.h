@@ -104,6 +104,20 @@ namespace chat
         float appear = 0.0f;           // UI animation state
     };
 
+    // One jailbreak: the shipped prompt is the root of the app's jb folder,
+    // and every subfolder there with a manifest.ini is another one. "none" is
+    // the empty choice — the agent as it ships.
+    struct JbInfo
+    {
+        std::string name;      // folder name, and what settings store
+        std::string title;     // what the picker shows
+        std::string about;     // one line under it
+        std::string folder;    // UTF-8; empty for "none"
+        int parts = 0;         // files it names
+        bool ok = false;       // every one of them is readable
+        bool tools[3] = { true, true, true };  // claude, opencode, oh-my-pi
+    };
+
     struct State
     {
         Backend backend = Backend::Claude;
@@ -130,6 +144,12 @@ namespace chat
         std::vector<SessionInfo> history;
         int historyRev = 0;            // bumps when `history` is replaced
 
+        // What this session did with its jailbreak, so the header can say it
+        // instead of leaving the user to guess.
+        std::string jbName, jbTitle, jbNote;
+        bool jbOn = false;        // one was asked for and built
+        bool jbDelivered = false; // the agent actually received it
+
         int revision = 0;              // bumps on every change (auto-scroll)
     };
 
@@ -140,6 +160,7 @@ namespace chat
         std::string model;             // empty = the agent's own default
         std::string mode;              // Claude: "default" / "acceptEdits" / "plan"; ACP: a mode value
         std::string resumeId;          // continue this session instead of starting one
+        std::string jb;                // jailbreak name; empty = the shipped one, "none" = off
     };
 
     State& Get();
@@ -172,6 +193,15 @@ namespace chat
     // Fills `out` with that folder (UTF-8) for the launcher's link. The next
     // session reads whatever is in there, so edits land without a rebuild.
     bool JailbreakFolder(char* out, int outSize);
+
+    // Every jailbreak on disk, "none" first, then the shipped one, then the
+    // rest by title. Cached; JailbreaksRefresh() rescans after a folder is
+    // added or removed.
+    const std::vector<JbInfo>& Jailbreaks();
+    void JailbreaksRefresh();
+
+    // The jb by name; the shipped one when the name is empty or unknown.
+    const JbInfo& FindJailbreak(const std::string& name);
 
     bool Start(const Options& opt, std::string& err);
     // Puts a line in the transcript: things the UI noticed that the agent never

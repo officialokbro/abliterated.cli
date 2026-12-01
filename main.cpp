@@ -320,6 +320,16 @@ static void LoadSettings()
             snprintf(s.recent[i], sizeof(s.recent[0]), "%s", line + 8);
             if (s.recentN < i + 1) s.recentN = i + 1;
         }
+        else if (strncmp(line, "jbDefault=", 10) == 0) snprintf(s.jbDefault, sizeof(s.jbDefault), "%s", line + 10);
+        else if (strncmp(line, "jbTool0=", 8) == 0) snprintf(s.jbTool[0], sizeof(s.jbTool[0]), "%s", line + 8);
+        else if (strncmp(line, "jbTool1=", 8) == 0) snprintf(s.jbTool[1], sizeof(s.jbTool[1]), "%s", line + 8);
+        else if (strncmp(line, "jbTool2=", 8) == 0) snprintf(s.jbTool[2], sizeof(s.jbTool[2]), "%s", line + 8);
+        else if (strncmp(line, "jbAt:", 5) == 0)
+        {
+            // jbAt:<folder>=<name>; a jb name never contains '='.
+            const char* eq = strrchr(line + 5, '=');
+            if (eq && eq > line + 5) s.jbAt.emplace_back(std::string(line + 5, (size_t)(eq - (line + 5))), std::string(eq + 1));
+        }
         else if (sscanf_s(line, "skipPrompt=%d", &v) == 1) s.skipPrompt = v != 0;
         else if (sscanf_s(line, "chatW=%d", &v) == 1) s.chatW = v;
         else if (sscanf_s(line, "chatH=%d", &v) == 1) s.chatH = v;
@@ -356,6 +366,24 @@ static std::string SettingsText()
              s.claudeModelId, s.claudePerm, s.chatW, s.chatH, s.winPos ? 1 : 0, s.winX, s.winY,
              s.reduceMotion ? 1 : 0, s.folder);
     std::string out = head;
+    if (s.jbDefault[0]) { out += "jbDefault="; out += s.jbDefault; out += '\n'; }
+    for (int i = 0; i < 3; i++)
+        if (s.jbTool[i][0])
+        {
+            out += "jbTool";
+            out += (char)('0' + i);
+            out += '=';
+            out += s.jbTool[i];
+            out += '\n';
+        }
+    for (const auto& e : s.jbAt)
+    {
+        out += "jbAt:";
+        out += e.first;
+        out += '=';
+        out += e.second;
+        out += '\n';
+    }
     for (int i = 0; i < s.recentN && i < 5; i++)
     {
         out += "recent";

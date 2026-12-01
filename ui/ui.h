@@ -61,6 +61,12 @@ namespace ui
         // retyped. recentN says how many of the five are live.
         char recent[5][520] = {};
         int  recentN = 0;
+        // The jailbreak choice: the working folder first, then the tool, then
+        // this default. "none" is a real choice at any level.
+        char jbDefault[64] = "";
+        char jbTool[3][64] = {};
+        std::vector<std::pair<std::string, std::string>> jbAt;   // folder -> name
+
         int  chatW = 0, chatH = 0;    // the chat's size, once the user has resized it
         // Where the window was, in screen pixels, so it opens where it was
         // left. winPos says whether there is a position to trust yet.

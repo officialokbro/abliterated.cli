@@ -114,6 +114,8 @@ namespace
 
     // ---- launch prompt
     bool  g_promptOpen = false;
+bool  g_jbOpen = false;        // the jailbreak list is up
+float g_jbAnim = 0.0f;
     bool  g_wantSnapshot = false;
     float g_prompt = 0.0f;
     ImTextureID g_blur = 0;
@@ -192,6 +194,9 @@ int  g_palSel = 0, g_palTop = 0;
     // Set by whatever consumes Escape this frame, so the global shortcut at the
     // end of Draw() does not also take the turn down.
     bool g_escTaken = false;
+    // Enter belongs to the field it was typed in, so the launcher never launches
+    // on the same press that committed a path.
+    bool g_enterTaken = false;
     bool g_slashDismissed = false;
 
     // Sidebar: 0 = files, 1 = chats.
@@ -629,6 +634,33 @@ std::string g_resumeNext;
         snprintf(g_set.recent[0], sizeof(g_set.recent[0]), "%s", g_set.folder);
         if (at < 0 && g_set.recentN < 5) g_set.recentN++;
     }
+    // Which jailbreak a session gets: the working folder first, then the tool,
+    // then the default. "none" is a real choice at any level.
+    std::string JbFor(int tool)
+    {
+        if (g_set.folder[0])
+            for (const auto& kv : g_set.jbAt)
+                if (_stricmp(kv.first.c_str(), g_set.folder) == 0) return kv.second;
+        if (tool >= 0 && tool < 3 && g_set.jbTool[tool][0]) return g_set.jbTool[tool];
+        if (g_set.jbDefault[0]) return g_set.jbDefault;
+        return "outcome";
+    }
+
+    // Remembers the pick where it wins next time: the folder when there is one,
+    // the tool otherwise. Bounded, oldest folder dropped first.
+    void RememberJb(int tool, const std::string& name)
+    {
+        if (g_set.folder[0])
+        {
+            for (auto& kv : g_set.jbAt)
+                if (_stricmp(kv.first.c_str(), g_set.folder) == 0) { kv.second = name; return; }
+            g_set.jbAt.emplace_back(g_set.folder, name);
+            if (g_set.jbAt.size() > 32) g_set.jbAt.erase(g_set.jbAt.begin());
+            return;
+        }
+        if (tool >= 0 && tool < 3) snprintf(g_set.jbTool[tool], sizeof(g_set.jbTool[tool]), "%s", name.c_str());
+    }
+
     // Starts the chat for the launcher's tool, or restarts the open chat's tool
     // (New chat, or reopening a past session with `resume`).
     void StartChat(const std::string& resume = std::string())
@@ -638,6 +670,7 @@ std::string g_resumeNext;
         opt.backend = ToolBackend(tool);
         opt.cwd = Widen(g_set.folder);
         opt.resumeId = resume;
+        opt.jb = JbFor(tool);
         if (opt.backend == chat::Backend::Claude)
         {
             const auto& cm = chat::ClaudeModels();
@@ -1015,24 +1048,49 @@ std::string g_resumeNext;
         float a = PageFade();
         Caps(dl, p, s, a);
 
-        // Right-aligned on the same line: opens the editable jailbreak folder.
-        // Folded in here so every tool page carries it without a new row.
+        // Right of the caption, on the same line: which jailbreak this page
+        // launches with, then the link that opens its folder. The pick sticks
+        // to the working folder first, then to the tool, then to the default.
+        float right = p.x + ImGui::GetContentRegionAvail().x;
+
         char dir[520];
         if (g_host.OpenUrl && chat::JailbreakFolder(dir, (int)sizeof(dir)))
         {
-            const char* label = "jailbreak";
-            const float fs = 11.0f;
-            float w = TextW(g_mono, fs, label);
-            float avail = ImGui::GetContentRegionAvail().x;
-            ImVec2 mn(p.x + avail - w - 6.0f, p.y - 2.0f);
-            ImGui::SetCursorScreenPos(mn);
-            bool clicked = ImGui::InvisibleButton("##jailbreak", ImVec2(w + 6.0f, 16.0f));
-            bool hot = ImGui::IsItemHovered();
-            Text(dl, g_mono, fs, ImVec2(mn.x + 3.0f, mn.y + 2.0f),
-                 Fade(hot ? theme().Accent : theme().TextInactive, a), label);
-            ImGui::SetCursorScreenPos(p);
-            if (clicked) g_host.OpenUrl(dir);
+            const char* linkLabel = "jailbreak";
+            const float lw = TextW(g_mono, 11.0f, linkLabel);
+            ImVec2 lmn(right - lw - 6.0f, p.y);
+            ImGui::SetCursorScreenPos(lmn);
+            const bool lclicked = ImGui::InvisibleButton("##jailbreak", ImVec2(lw + 6.0f, 16.0f));
+            const bool lhot = ImGui::IsItemHovered();
+            Text(dl, g_mono, 11.0f, ImVec2(lmn.x + 3.0f, lmn.y + 2.0f),
+                 Fade(lhot ? theme().Accent : theme().TextInactive, a), linkLabel);
+            if (lclicked) g_host.OpenUrl(dir);
+            right = lmn.x - 10.0f;
         }
+
+        const std::string curJb = JbFor(g_set.tool);
+        const std::string jbLabel = std::string("jb  ") + chat::FindJailbreak(curJb).title;
+        const float jbW = TextW(g_mono, 11.0f, jbLabel.c_str()) + 26.0f;
+        ImVec2 jb0(right - jbW, p.y - 1.0f), jb1(right, p.y + 15.0f);
+        ImGui::SetCursorScreenPos(ImVec2(jb0.x - 6.0f, jb0.y - 3.0f));
+        ImGui::InvisibleButton("##jbpick", ImVec2(jbW + 12.0f, 22.0f));
+        const bool jbHot = ImGui::IsItemHovered();
+        const bool jbClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+        dl->AddRect(jb0, jb1, Fade(jbHot ? theme().Accent : theme().Border, a), 3.0f);
+
+        Text(dl, g_mono, 11.0f, ImVec2(jb0.x + 8.0f, jb0.y + 2.0f),
+             Fade(jbHot ? theme().Text : theme().TextInactive, a), jbLabel.c_str());
+        dl->AddTriangleFilled(ImVec2(jb1.x - 13.0f, jb0.y + 6.5f), ImVec2(jb1.x - 7.0f, jb0.y + 6.5f),
+                              ImVec2(jb1.x - 10.0f, jb0.y + 10.5f), Fade(theme().TextInactive, a));
+        // The list is a full-window overlay, not a popup: it has room for what
+        // each jailbreak is, and its rows are big enough to hit.
+        if (jbClicked)
+        {
+            chat::JailbreaksRefresh();
+            g_jbOpen = true;
+        }
+
+        ImGui::SetCursorScreenPos(p);
         ImGui::Dummy(ImVec2(1.0f, 16.0f));
     }
 
@@ -1107,6 +1165,7 @@ std::string g_resumeNext;
             if (g_folderFocus) { ImGui::SetKeyboardFocusHere(); g_folderFocus = false; }
             const bool enter = ImGui::InputText("##folderpath", g_folderBuf, sizeof(g_folderBuf),
                                                 ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+            if (enter) g_enterTaken = true;
             const bool esc = ImGui::IsKeyPressed(ImGuiKey_Escape) && (ImGui::IsItemActive() || ImGui::IsItemDeactivated());
             const bool left = ImGui::IsItemDeactivated();
             ImGui::PopFont();
@@ -1303,8 +1362,7 @@ std::string g_resumeNext;
         snprintf(label, sizeof(label), "Launch %s", kCards[g_set.tool].name);
         // A tool that is not on PATH cannot start: dim the button instead of
         // letting the click land on an error the page already spells out.
-        if (WipeButton("##launch", bmn, bmx, label, ba, false, Glyph::None, true, 15.0f, g_installed[g_set.tool]) &&
-            !g_chatMode)
+        auto launch = [&]()
         {
             if (g_set.skipPrompt) DoLaunch();
             else
@@ -1313,7 +1371,19 @@ std::string g_resumeNext;
                 g_wantSnapshot = true;
                 g_openedStar = g_openedFollow = false;
             }
-        }
+        };
+        if (WipeButton("##launch", bmn, bmx, label, ba, false, Glyph::None, true, 15.0f, g_installed[g_set.tool]) &&
+            !g_chatMode)
+            launch();
+        // Enter launches too: the launcher is one screen with one button, and a
+        // path typed into the folder box should not need a trip to the mouse.
+        // A field or a popup that has Enter keeps it. Nothing happens while the
+        // first-run prompt is up, since Enter there belongs to that overlay.
+        if (!g_chatMode && !g_enterTaken && !g_promptOpen && g_installed[g_set.tool] &&
+            !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
+            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+            ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+            launch();
         StatusLine(dl, o, LW, statusY);
     }
 
@@ -4103,9 +4173,15 @@ std::string g_resumeNext;
             Text(dl, g_semi, 15.0f, ImVec2(lx, cy - 18.0f), Fade(t.Text, a), shown.c_str());
             std::string model = st.modelValue;
             for (const auto& c : st.models) if (c.value == st.modelValue) model = c.name;
-            std::string sub = std::string(AgentCrumb()) + (model.empty() ? "" : "  .  " + model);
+            std::string jb = st.jbOn ? st.jbTitle : std::string("off");
+            std::string sub = std::string(AgentCrumb()) + (model.empty() ? "" : "  .  " + model) +
+                              "  .  jb " + jb;
             sub = Ellipsize(g_mono, 11.0f, sub, maxW);
-            Text(dl, g_mono, 11.0f, ImVec2(lx, cy + 3.0f), Fade(t.TextInactive, a), sub.c_str());
+            // A jailbreak that was asked for and did not land is the one thing
+            // on this line worth a colour: a session quietly running without it
+            // looks identical to one running with it.
+            const bool jbMiss = st.jbOn && !st.jbDelivered;
+            Text(dl, g_mono, 11.0f, ImVec2(lx, cy + 3.0f), Fade(jbMiss ? t.Risky : t.TextInactive, a), sub.c_str());
         }
     }
 
@@ -4636,6 +4712,100 @@ std::string g_resumeNext;
         ImGui::End();
         ImGui::PopStyleVar(2);
     }
+
+    // ================================================================ jailbreaks
+    // A list over the whole window: every jailbreak the folder holds, what each
+    // one is, and which this tool launches with. Choosing one sticks it to the
+    // working folder; the row and the footer say where they live.
+    void JbPicker()
+    {
+        const Theme& t = theme();
+        ImGuiIO& io = ImGui::GetIO();
+        g_jbAnim = t.Animations ? Approach(g_jbAnim, g_jbOpen ? 1.0f : 0.0f, 9.0f, Dt())
+                                : (g_jbOpen ? 1.0f : 0.0f);
+        if (!g_jbOpen && g_jbAnim < 0.003f) { g_jbAnim = 0.0f; return; }
+
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::Begin("##jblist", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+
+        const float e = EaseF(Ease::OutCubic, g_jbAnim);
+        const ImVec2 disp = io.DisplaySize;
+        dl->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 0, 0, (int)(120 * e)));
+
+        const std::vector<chat::JbInfo>& all = chat::Jailbreaks();
+        const float bw = 452.0f, rowH = 46.0f;
+        const float bh = 84.0f + rowH * (float)all.size() + 54.0f;
+        const float rise = (1.0f - EaseF(Ease::OutBack, g_jbAnim)) * 14.0f;
+        ImVec2 mn(floorf((disp.x - bw) * 0.5f), floorf((disp.y - bh) * 0.5f + rise));
+        ImVec2 mx(mn.x + bw, mn.y + bh);
+        dl->AddRectFilled(mn, mx, Fade(t.Section, e));
+        dl->AddRect(mn, mx, Fade(t.Accent, e * 0.9f));
+
+        Caps(dl, ImVec2(mn.x + 22.0f, mn.y + 20.0f), "JAILBREAK", e);
+        Text(dl, g_body, 12.5f, ImVec2(mn.x + 22.0f, mn.y + 38.0f), Fade(t.TextInactive, e),
+             "the prompt this tool launches with. the pick sticks to the folder.");
+
+        const bool live = g_jbOpen && g_jbAnim > 0.6f;
+        const std::string cur = JbFor(g_set.tool);
+        float y = mn.y + 62.0f;
+        int chosen = -1;
+        for (size_t i = 0; i < all.size(); i++)
+        {
+            const chat::JbInfo& j = all[i];
+            ImVec2 r0(mn.x + 12.0f, y), r1(mx.x - 12.0f, y + rowH - 6.0f);
+            ImGui::SetCursorScreenPos(r0);
+            ImGui::PushID((int)i);
+            ImGui::InvisibleButton("##jbrow", ImVec2(r1.x - r0.x, r1.y - r0.y));
+            const bool hot = ImGui::IsItemHovered();
+            const bool click = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+            ImGui::PopID();
+            const bool on = j.name == cur;
+            if (on || hot) dl->AddRectFilled(r0, r1, Fade(on ? t.Element : t.ElementHover, e));
+            Text(dl, g_semi, 13.5f, ImVec2(r0.x + 12.0f, r0.y + 7.0f),
+                 Fade(on || hot ? t.Text : t.TextInactive, e), j.title.c_str());
+            std::string sub = j.about;
+            if (!j.ok) sub = "one of its parts is missing";
+            else if (!j.tools[g_set.tool]) sub += "  .  not for this tool";
+            sub = Ellipsize(g_body, 12.0f, sub, r1.x - r0.x - 40.0f);
+            Text(dl, g_body, 12.0f, ImVec2(r0.x + 12.0f, r0.y + 24.0f), Fade(t.TextInactive, e), sub.c_str());
+            if (on) dl->AddCircleFilled(ImVec2(r1.x - 16.0f, (r0.y + r1.y) * 0.5f), 3.0f, Fade(t.Accent, e));
+            if (click && live) chosen = (int)i;
+            y += rowH;
+        }
+
+        // Footer: where the files are, and how to get out.
+        char dir[520];
+        const bool haveDir = chat::JailbreakFolder(dir, (int)sizeof(dir));
+        ImVec2 f0(mn.x + 22.0f, mx.y - 46.0f), f1(mn.x + 122.0f, mx.y - 16.0f);
+        const bool folderHit = haveDir && g_host.OpenUrl &&
+            WipeButton("##jbfolder", f0, f1, "open folder", e, false, Glyph::Folder, false, 12.5f) && live;
+        if (folderHit) g_host.OpenUrl(dir);
+        ImVec2 c0(mx.x - 92.0f, mx.y - 46.0f), c1(mx.x - 22.0f, mx.y - 16.0f);
+        const bool close = WipeButton("##jbclose", c0, c1, "close", e, false, Glyph::None, false, 12.5f) && live;
+
+        bool outside = false;
+        if (live && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            const ImVec2 m = io.MousePos;
+            outside = !(m.x >= mn.x && m.x <= mx.x && m.y >= mn.y && m.y <= mx.y);
+        }
+        if (chosen >= 0)
+        {
+            RememberJb(g_set.tool, all[(size_t)chosen].name);
+            SetStatus(false, "jb: %s", all[(size_t)chosen].title.c_str());
+        }
+        if (chosen >= 0 || close || outside) g_jbOpen = false;
+        if (live && ImGui::IsKeyPressed(ImGuiKey_Escape)) { g_jbOpen = false; g_escTaken = true; }
+
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+    }
 }
 
 // ===================================================================== api
@@ -4682,6 +4852,7 @@ void ui::WindowSize(float* w, float* h)
 void ui::Draw()
 {
     g_escTaken = false;
+    g_enterTaken = false;
     if (g_boot < 0.0)
     {
         g_boot = ImGui::GetTime();
@@ -4749,7 +4920,7 @@ void ui::Draw()
         ImVec2 o = ImGui::GetWindowPos();
         float W = ImGui::GetWindowSize().x, H = ImGui::GetWindowSize().y;
 
-        ImGui::BeginDisabled(g_promptOpen);
+        ImGui::BeginDisabled(g_promptOpen || g_jbOpen);
         ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.0f);
 
         g_viewAlpha = 1.0f;
@@ -4780,6 +4951,7 @@ void ui::Draw()
     ImGui::PopStyleVar(3);
 
     Prompt();
+    JbPicker();
 
     // ---- shortcuts. Esc takes a running turn down; Ctrl+N starts a new chat;
     // Ctrl+1 / Ctrl+2 pick a sidebar tab. Everything else that already claimed
@@ -4790,7 +4962,7 @@ void ui::Draw()
     // first: below, the turn would be stopped on the same press that closed the
     // box, and the one thing Esc is documented to close first would cost a turn.
     // Escape closes the find box before it reaches the running turn.
-    if (g_findOn && !g_escTaken && !g_promptOpen && ImGui::IsKeyPressed(ImGuiKey_Escape))
+    if (g_findOn && !g_escTaken && !g_promptOpen && !g_jbOpen && ImGui::IsKeyPressed(ImGuiKey_Escape))
     {
         g_findOn = false;
         g_findQ[0] = 0;
@@ -4811,6 +4983,12 @@ void ui::Draw()
         ImGui::IsKeyPressed(ImGuiKey_N, false))
         StartChat();
     // Tab switching never touches the draft, so it works while typing too.
+    // Ctrl+J lists the jailbreaks from the launcher.
+    if (!g_chatMode && !g_promptOpen && !g_jbOpen && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_J, false))
+    {
+        chat::JailbreaksRefresh();
+        g_jbOpen = true;
+    }
     if (g_chatMode && !g_promptOpen && io.KeyCtrl)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_1, false)) g_sideTab = 0;
