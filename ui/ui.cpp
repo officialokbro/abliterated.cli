@@ -2448,7 +2448,10 @@ std::string g_resumeNext;
         }
 
         ::CloseClipboard();
-        if (rejected) chat::Note("couldn't read that image off the clipboard", true);
+        // A format that would not decode only matters when nothing else was
+        // read: a broken PNG blob next to a usable bitmap used to attach the
+        // bitmap and still say the clipboard could not be read.
+        if (rejected && !added) chat::Note("couldn't read that image off the clipboard", true);
         return added;
     }
 
