@@ -209,6 +209,24 @@ namespace chat
             return s.substr(0, n) + "\n...";
         }
 
+        // A result over the cap is cut on a line break so no row is shown
+        // half-way, and the rows the cap dropped are counted: the card's
+        // `n more lines` has to cover the whole output, or a 400-line log
+        // claims only a few lines are left.
+        void SetResult(Block& b, const std::string& text)
+        {
+            const size_t cap = 3000;
+            if (text.size() <= cap) { b.result = text; b.cutLines = 0; return; }
+            size_t cut = text.rfind('\n', cap);
+            cut = (cut == std::string::npos || cut < cap / 2) ? cap : cut + 1;
+            b.result = text.substr(0, cut);
+            int dropped = 0;
+            for (size_t i = cut; i < text.size(); i++) if (text[i] == '\n') dropped++;
+            if (!text.empty() && text.back() != '\n') dropped++;   // the last row
+            b.cutLines = dropped > 0 ? dropped : 1;
+            b.result += "\n...";
+        }
+
         std::string BaseName(const std::string& path)
         {
             size_t p = path.find_last_of("\\/");
@@ -531,7 +549,7 @@ namespace chat
                     if (!b) continue;
                     b->done = true;
                     b->error = c["is_error"].Truthy();
-                    b->result = Clip(TextOf(c["content"]), 3000);
+                    SetResult(*b, TextOf(c["content"]));
                     if (b->perm == Perm::Pending) b->perm = Perm::None;
                 }
                 return;
@@ -1116,7 +1134,7 @@ namespace chat
                         out += inner.IsObject() ? inner["text"].Str() : TextOf(inner);
                     }
                 if (out.empty() && u["rawOutput"]["output"].IsString()) out = u["rawOutput"]["output"].Str();
-                if (!out.empty()) b->result = Clip(out, 3000);
+                if (!out.empty()) SetResult(*b, out);
                 if (b->done && b->perm == Perm::Pending) b->perm = b->error ? Perm::Denied : Perm::None;
             }
             else if (kind == "usage_update")

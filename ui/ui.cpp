@@ -1650,7 +1650,9 @@ std::string g_resumeNext;
                 by += 16.0f;
                 dl->PushClipRect(ImVec2(mn.x, by), ImVec2(mx.x, by + rh), true);
                 Wrapped(dl, g_mono, csz, ImVec2(mn.x + pad, by), innerW, Fade(b.error ? t.Risky : t.Text, ba), b.result.c_str());
-                if (rhMore > 0) ClippedHint(dl, ImVec2(mn.x, by), ImVec2(mx.x, by + rh), rhMore, a, ba);
+                // Rows the 3000-character cap dropped count toward the cut too.
+                int rhCut = rhMore + b.cutLines;
+                if (rhCut > 0) ClippedHint(dl, ImVec2(mn.x, by), ImVec2(mx.x, by + rh), rhCut, a, ba);
                 dl->PopClipRect();
                 by += rh + 10.0f;
             }

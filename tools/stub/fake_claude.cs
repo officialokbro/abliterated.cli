@@ -42,6 +42,7 @@ public class FakeClaude
 
         int turn = 0;
         bool failed = false;
+        bool huge = false;
         while (true)
         {
             string line = Next(600000);
@@ -60,8 +61,16 @@ public class FakeClaude
                 // The permission was answered: hand back a long tool result so
                 // the card's result area and its clip hint get exercised.
                 Pause(250);
+                // `huge` makes the result long in both directions: 400 rows, the third
+                // one a single 4000-character token, so the card has to clip
+                // rows and wrap a word that cannot be broken at a space.
                 string big = "";
-                for (int i = 1; i <= 30; i++) big += i.ToString("00") + "  queue depth " + (i * 3) + "  worker " + (i % 4) + "  retry " + (i % 3) + "\\n";
+                int rows = huge ? 400 : 30;
+                for (int i = 1; i <= rows; i++)
+                {
+                    if (rows > 30 && i == 3) big += new string('y', 4000) + "\\n";
+                    else big += i.ToString("00") + "  queue depth " + (i * 3) + "  worker " + (i % 4) + "  retry " + (i % 3) + "\\n";
+                }
                 Out("{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"tu" + turn + "\",\"content\":\"" + big + "\",\"is_error\":false}]}}");
                 Pause(150);
                 Out("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"total_cost_usd\":0.0011}");
@@ -75,6 +84,7 @@ public class FakeClaude
             try { System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "prompts.log"), line + "\n"); } catch { }
             s_int = false;
             bool edit = line.Contains("edit");
+            huge = line.Contains("huge");   // read again when the permission is answered
             bool slow = line.Contains("slow");
             if (line.Contains("fail") && !failed)
             {

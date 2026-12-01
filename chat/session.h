@@ -56,6 +56,9 @@ namespace chat
         std::string text;
         // Tool
         std::string toolId, toolName, summary, detail, result;
+        // Rows the 3000-character cap on `result` dropped, so the card can
+        // count the whole cut and not just the rows it kept.
+        int cutLines = 0;
         // A file change the tool made: the card draws this as a diff, so an
         // edit reads as red and green lines instead of a wall of JSON.
         std::string diffOld, diffNew;
