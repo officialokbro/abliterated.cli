@@ -59,6 +59,10 @@ namespace chat
         // Rows the 3000-character cap on `result` dropped, so the card can
         // count the whole cut and not just the rows it kept.
         int cutLines = 0;
+        // What the cap dropped, when the tool printed more than the card
+        // shows: the copy chip hands over all of it, not the visible rows.
+        // Empty when `result` is already the whole thing.
+        std::string full;
         // A file change the tool made: the card draws this as a diff, so an
         // edit reads as red and green lines instead of a wall of JSON.
         std::string diffOld, diffNew;

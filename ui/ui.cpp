@@ -1650,6 +1650,31 @@ std::string g_resumeNext;
             if (rh > 0)
             {
                 Caps(dl, ImVec2(mn.x + pad, by), b.error ? "ERROR" : "RESULT", ba);
+                // The whole output goes to the clipboard, not the rows the card
+                // could show: a build log is worth pasting in one piece.
+                if (ex > 0.6f)
+                {
+                    ImGuiID cid = ImGui::GetID("##tcopy");
+                    bool flash = (g_copiedId == cid) && (ImGui::GetTime() - g_copiedAt < 1.4);
+                    const char* clbl = flash ? "copied" : "copy";
+                    float clw = TextW(g_mono, 10.5f, clbl);
+                    ImVec2 cmn(mx.x - pad - clw - 14.0f, by - 3.0f), cmx(mx.x - pad, by + 15.0f);
+                    ImGui::SetCursorScreenPos(cmn);
+                    ImGui::PushID((int)id);
+                    ImGui::InvisibleButton("##tcopy", ImVec2(cmx.x - cmn.x, cmx.y - cmn.y));
+                    bool ch = ImGui::IsItemHovered();
+                    if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+                    {
+                        const std::string& whole = b.full.empty() ? b.result : b.full;
+                        ImGui::SetClipboardText(whole.c_str());
+                        g_copiedId = cid;
+                        g_copiedAt = ImGui::GetTime();
+                    }
+                    ImGui::PopID();
+                    dl->AddRectFilled(cmn, cmx, Fade(ch ? t.ElementHover : t.Section, ba), 8.0f);
+                    Text(dl, g_mono, 10.5f, ImVec2(cmn.x + 7.0f, cmn.y + 1.0f),
+                         Fade(ch || flash ? t.Text : t.TextInactive, ba), clbl);
+                }
                 by += 16.0f;
                 dl->PushClipRect(ImVec2(mn.x, by), ImVec2(mx.x, by + rh), true);
                 Wrapped(dl, g_mono, csz, ImVec2(mn.x + pad, by), innerW, Fade(b.error ? t.Risky : t.Text, ba), b.result.c_str());

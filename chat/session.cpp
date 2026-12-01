@@ -216,7 +216,7 @@ namespace chat
         void SetResult(Block& b, const std::string& text)
         {
             const size_t cap = 3000;
-            if (text.size() <= cap) { b.result = text; b.cutLines = 0; return; }
+            if (text.size() <= cap) { b.result = text; b.cutLines = 0; b.full.clear(); return; }
             size_t cut = text.rfind('\n', cap);
             cut = (cut == std::string::npos || cut < cap / 2) ? cap : cut + 1;
             b.result = text.substr(0, cut);
@@ -225,6 +225,11 @@ namespace chat
             if (!text.empty() && text.back() != '\n') dropped++;   // the last row
             b.cutLines = dropped > 0 ? dropped : 1;
             b.result += "\n...";
+            // Keep the rest for the copy chip, bounded so one runaway tool cannot
+            // hold megabytes. Past 200 KB the copy is that much and no more,
+            // which still beats the 3000 characters the card shows.
+            const size_t keep = 200 * 1024;
+            b.full = text.size() > keep ? text.substr(0, keep) : text;
         }
 
         std::string BaseName(const std::string& path)
