@@ -55,6 +55,10 @@ public class FakeAcp
 
         int promptId = -1;
         int permId = -1;
+        // Every turn gets its own tool call id, the way a real agent numbers
+        // them: reusing one made a second card edit the first card's block.
+        int turns = 0;
+        string tcid = "t0";
         string line;
         while ((line = Console.ReadLine()) != null)
         {
@@ -68,7 +72,7 @@ public class FakeAcp
                 {
                     permId = -1;
                     Update("tool_call_update",
-                        "\"toolCallId\":\"t1\",\"status\":\"completed\",\"content\":[{\"type\":\"content\"," +
+                        "\"toolCallId\":\"" + tcid + "\",\"status\":\"completed\",\"content\":[{\"type\":\"content\"," +
                         "\"content\":{\"type\":\"text\",\"text\":\"patched src/worker/queue.cpp\"}}]");
                     if (promptId >= 0) { Result(promptId, "{\"stopReason\":\"end_turn\"}"); promptId = -1; }
                 }
@@ -121,13 +125,14 @@ public class FakeAcp
                 }
                 else if (line.Contains("edit"))
                 {
+                    tcid = "t" + (++turns);
                     Update("tool_call",
-                        "\"toolCallId\":\"t1\",\"title\":\"Edit src/worker/queue.cpp\",\"kind\":\"edit\",\"status\":\"pending\"," +
+                        "\"toolCallId\":\"" + tcid + "\",\"title\":\"Edit src/worker/queue.cpp\",\"kind\":\"edit\",\"status\":\"pending\"," +
                         "\"rawInput\":{\"filePath\":\"src/worker/queue.cpp\",\"oldString\":\"queue.clear();\",\"newString\":\"queue.DrainAll(kRetry);\"}," +
                         "\"content\":[{\"type\":\"diff\",\"path\":\"src/worker/queue.cpp\",\"oldText\":\"queue.clear();\",\"newText\":\"queue.DrainAll(kRetry);\"}]");
                     permId = 900 + promptId;
                     Out("{\"jsonrpc\":\"2.0\",\"id\":" + permId + ",\"method\":\"session/request_permission\"," +
-                        "\"params\":{\"sessionId\":\"" + Sid + "\",\"toolCall\":{\"toolCallId\":\"t1\"," +
+                        "\"params\":{\"sessionId\":\"" + Sid + "\",\"toolCall\":{\"toolCallId\":\"" + tcid + "\"," +
                         "\"title\":\"Edit src/worker/queue.cpp\",\"kind\":\"edit\",\"status\":\"pending\"," +
                         "\"rawInput\":{\"filePath\":\"src/worker/queue.cpp\"}," +
                         "\"content\":[{\"type\":\"diff\",\"path\":\"src/worker/queue.cpp\",\"oldText\":\"queue.clear();\",\"newText\":\"queue.DrainAll(kRetry);\"}]}," +
