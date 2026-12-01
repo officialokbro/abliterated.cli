@@ -1772,6 +1772,12 @@ std::string g_resumeNext;
     // Defined below; Messages() uses it to re-run a failed turn.
     void Submit(const std::string& msg, const std::vector<chat::Attachment>& atts);
 
+    // Runs the last prompt again - a fresh session when the agent is gone, the
+    // same one when only the turn failed. The chip under a dead or failed turn
+    // and the palette's row both come through here.
+    void RetryPrompt(chat::State& st);
+    bool CanRetry(chat::State& st);
+
     void Messages(ImVec2 mn, ImVec2 mx, float viewA, float colW)
     {
         const Theme& t = theme();
@@ -1962,14 +1968,7 @@ std::string g_resumeNext;
                         bool hot = ImGui::IsItemHovered();
                         bool hit = ImGui::IsItemClicked(ImGuiMouseButton_Left);
                         ImGui::PopID();
-                        if (hit)
-                        {
-                            // Copy first: Send() appends to st.msgs and may
-                            // reallocate the storage these refs point into.
-                            std::string txt = st.msgs[src].text;
-                            std::vector<chat::Attachment> ats = st.msgs[src].attachments;
-                            Submit(txt, ats);
-                        }
+                        if (hit) RetryPrompt(st);
                         dl->AddRectFilled(bmn, bmx, Fade(hot ? t.ElementHover : t.Element, a), 12.0f);
                         dl->AddRect(bmn, bmx, Fade(LerpCol(t.Border, t.TextInactive, hot ? 0.5f : 0.0f), a), 12.0f);
                         Text(dl, g_mono, 11.5f,
@@ -2105,16 +2104,7 @@ std::string g_resumeNext;
                 bool rhot = ImGui::IsItemHovered();
                 bool rhit = ImGui::IsItemClicked(ImGuiMouseButton_Left);
                 ImGui::PopID();
-                if (rhit)
-                {
-                    // Copy first: Start() recycles the message storage these
-                    // refs point into.
-                    std::string txt = st.msgs[src].text;
-                    std::vector<chat::Attachment> ats = st.msgs[src].attachments;
-                    const int before = g_startCount;
-                    StartChat();
-                    if (g_startCount != before) g_queue.push_back({ txt, ats });
-                }
+                if (rhit) RetryPrompt(st);
                 dl->AddRectFilled(rmn, rmx, Fade(rhot ? t.ElementHover : t.Element, viewA), 13.0f);
                 dl->AddRect(rmn, rmx, Fade(LerpCol(t.Border, t.TextInactive, rhot ? 0.5f : 0.0f), viewA), 13.0f);
                 const char* rlbl = "retry";
@@ -2746,6 +2736,34 @@ std::string g_resumeNext;
         g_forceScroll = true;
     }
 
+    // A prompt can be run again when the agent is gone, or when the last thing
+    // it said was an error. At rest there is nothing to repair.
+    bool CanRetry(chat::State& st)
+    {
+        if (st.msgs.empty() || st.busy) return false;
+        if (!st.running) return true;
+        const chat::Message& last = st.msgs.back();
+        return last.role == chat::Message::Notice && last.error;
+    }
+
+    void RetryPrompt(chat::State& st)
+    {
+        int src = -1;
+        for (size_t k = st.msgs.size(); k > 0; k--)
+            if (st.msgs[k - 1].role == chat::Message::User) { src = (int)(k - 1); break; }
+        if (src < 0) return;
+        // Copy first: Start() recycles the storage these refs point into.
+        std::string txt = st.msgs[src].text;
+        std::vector<chat::Attachment> ats = st.msgs[src].attachments;
+        if (!st.running)
+        {
+            const int before = g_startCount;
+            StartChat();
+            if (g_startCount != before) g_queue.push_back({ txt, ats });
+        }
+        else Submit(txt, ats);
+    }
+
     // A velo dropdown in its own small child (so its popup and animation IDs
     // are scoped), advancing `x`. `prefix` is put in front of every label.
     void Picker(ImDrawList* dl, float& x, float y, const char* id, const std::vector<chat::Choice>& list,
@@ -2871,7 +2889,7 @@ std::string g_resumeNext;
             // Same rule as the empty chat: an empty folder has no file to @.
             if (g_root.kids.empty()) snprintf(hint, sizeof(hint), "Ask %s anything.   / for commands", AgentName());
             else snprintf(hint, sizeof(hint), "Ask %s anything.   @ a file from the sidebar, / for commands", AgentName());
-            std::string shown = Ellipsize(g_body, 14.5f, canType ? hint : "session ended - restart to keep going", bmx.x - bmn.x - 28.0f);
+            std::string shown = Ellipsize(g_body, 14.5f, canType ? hint : "session ended - restart or retry", bmx.x - bmn.x - 28.0f);
             Text(dl, g_body, 14.5f, ImVec2(bmn.x + 15.0f, bmn.y + 13.0f + chipRowH), Fade(t.TextInactive, a * 0.8f), shown.c_str());
         }
 
@@ -4100,10 +4118,14 @@ std::string g_resumeNext;
             { 4, "Stop this turn", "interrupt the agent" },
             { 5, "Export this chat", "as markdown" },
             { 6, "Reduce motion", "snap instead of easing" },
+            { 7, "Retry the last prompt", "restart, then run it again" },
         };
         for (const Act& ac : acts)
         {
             if (ac.id == 4 && !st.busy) continue;
+            // Retry only means something after a failure or a dead agent; at rest
+            // it would just send the last prompt a second time.
+            if (ac.id == 7 && !CanRetry(st)) continue;
             // The motion row says which way it is now, so it reads as a
             // state and not a button somebody has to try to find out.
             std::string label = ac.label;
@@ -4225,6 +4247,7 @@ std::string g_resumeNext;
                 else if (row.act == 2) g_sideTab = 0;
                 else if (row.act == 3) { if (st.sessionId.empty()) g_palNew = true; else g_resumeNext = st.sessionId; }
                 else if (row.act == 4) chat::Interrupt();
+                else if (row.act == 7) RetryPrompt(st);
                 else if (row.act == 6)
                 {
                     ui::Settings& s = ui::GetSettings();
