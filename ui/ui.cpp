@@ -1145,7 +1145,10 @@ std::string g_resumeNext;
         bmn.y += (1.0f - ba) * 10.0f; bmx.y += (1.0f - ba) * 10.0f;
         char label[64];
         snprintf(label, sizeof(label), "Launch %s", kCards[g_set.tool].name);
-        if (WipeButton("##launch", bmn, bmx, label, ba, false, Glyph::None, true) && !g_chatMode)
+        // A tool that is not on PATH cannot start: dim the button instead of
+        // letting the click land on an error the page already spells out.
+        if (WipeButton("##launch", bmn, bmx, label, ba, false, Glyph::None, true, 15.0f, g_installed[g_set.tool]) &&
+            !g_chatMode)
         {
             if (g_set.skipPrompt) DoLaunch();
             else
