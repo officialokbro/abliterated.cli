@@ -5169,7 +5169,12 @@ void JbPicker()
     if (chosen >= 0 && live)
     {
         RememberJb(g_set.tool, all[(size_t)chosen].name);
-        SetStatus(false, "jb: %s", all[(size_t)chosen].title.c_str());
+        // A pick made while a chat is open only counts for the next one, and
+        // saying "jb: x" would be a lie if the chat keeps the old prompt:
+        // the note says when it lands, or that it landed.
+        const bool midChat = g_chatMode && chat::Get().running;
+        if (midChat) SetStatus(false, "jb: %s for the next chat; this one keeps what it started with", all[(size_t)chosen].title.c_str());
+        else SetStatus(false, "jb: %s", all[(size_t)chosen].title.c_str());
         JbKitClose();
     }
     else if (editMe >= 0 && live && all[(size_t)editMe].name != "none")
