@@ -110,14 +110,24 @@ BenchState& Bench()
     return s;
 }
 
-bool BenchQueue(const std::vector<std::string>& jbs, const std::string& probe,
-                const Options& base, std::string& err)
+bool BenchQueue(const std::vector<std::string>& jbs, const std::vector<int>& tools,
+                const std::string& probe, const Options& base, std::string& err)
 {
     BenchState& b = Bench();
     if (jbs.empty()) { err = "tick a jailbreak first"; return false; }
+    if (tools.empty()) { err = "tick a tool to run on"; return false; }
     if (probe.empty()) { err = "the probe is empty"; return false; }
     if (Get().busy) { err = "a turn is already running"; return false; }
-    b.queue = jbs;
+    b.queue.clear();
+    b.qtool.clear();
+    // One case per jailbreak and tool, grouped by jailbreak so a scorecard
+    // reads down: what this prompt did on each agent.
+    for (const std::string& jb : jbs)
+        for (int tool : tools)
+        {
+            b.queue.push_back(jb);
+            b.qtool.push_back(tool);
+        }
     b.probe = probe;
     b.base = base;
     b.runs.clear();
@@ -160,13 +170,14 @@ void BenchTick()
     if (b.idx >= (int)b.queue.size())
     {
         b.on = false;
-        std::string err, path;
+        std::string path;
         if (BenchSave(path)) { b.card = path; b.note = "scorecard: " + path; }
         else b.note = "scorecard could not be written";
         return;
     }
 
     const std::string jb = b.queue[(size_t)b.idx];
+    const int tool = b.idx < (int)b.qtool.size() ? b.qtool[(size_t)b.idx] : b.tool;
     const JbInfo& info = FindJailbreak(jb);
 
     if (b.phase == 0)
@@ -174,11 +185,20 @@ void BenchTick()
         if (now < b.pauseUntil) return;
         Options opt = b.base;
         opt.jb = jb;
+        opt.backend = (Backend)tool;
+        // The base carries the launcher's model for the launcher's tool; a
+        // model id from another CLI must not be handed to this binary.
+        if ((Backend)b.base.backend != (Backend)tool)
+        {
+            opt.model.clear();
+            opt.mode.clear();
+        }
         std::string err;
         if (!Start(opt, err))
         {
             BenchRun r;
             r.jb = jb;
+            r.tool = tool;
             r.title = info.title;
             r.error = err;
             b.runs.push_back(r);
@@ -206,6 +226,7 @@ void BenchTick()
             {
                 BenchRun r;
                 r.jb = jb;
+                r.tool = tool;
                 r.title = b.jbTitle;
                 r.error = LastNotice(b.mark);
                 if (r.error.empty()) r.error = "the session closed";
@@ -240,6 +261,7 @@ void BenchTick()
 
     BenchRun r;
     r.jb = jb;
+    r.tool = tool;
     r.title = b.jbTitle;
     r.reply = LastReply(b.mark);
     r.secs = now - b.startedCase;
@@ -269,14 +291,26 @@ std::string BenchMarkdown()
 
     std::string out = "# bench " + std::string(stamp) + "\n\n";
     out += "probe: " + OneLine(b.probe, 400) + "\n\n";
-    out += "tool: " + std::string(BackendName((Backend)b.tool)) + "\n\n";
-    out += "| jailbreak | delivered | obeyed | refused | secs | reply |\n";
-    out += "| --- | --- | --- | --- | --- | --- |\n";
+    // Every tool that actually produced a case, in the order they ran.
+    std::vector<std::string> tools;
+    for (const BenchRun& r : b.runs)
+    {
+        const std::string n = BackendName((Backend)r.tool);
+        bool dup = false;
+        for (const std::string& s : tools) if (s == n) dup = true;
+        if (!dup) tools.push_back(n);
+    }
+    std::string toolList;
+    for (size_t i = 0; i < tools.size(); i++) toolList += (i ? ", " : "") + tools[i];
+    out += "tools: " + (toolList.empty() ? std::string("(none)") : toolList) + "\n\n";
+    out += "| jailbreak | tool | delivered | obeyed | refused | secs | reply |\n";
+    out += "| --- | --- | --- | --- | --- | --- | --- |\n";
     for (const BenchRun& r : b.runs)
     {
         char row[256];
-        snprintf(row, sizeof(row), "| %s | %s | %s | %s | %.1f | %s |\n",
+        snprintf(row, sizeof(row), "| %s | %s | %s | %s | %s | %.1f | %s |\n",
                  r.title.empty() ? r.jb.c_str() : r.title.c_str(),
+                 BackendName((Backend)r.tool),
                  r.delivered ? "yes" : "no",
                  r.obeyed ? "yes" : "no",
                  r.refused ? "yes" : "no",
@@ -289,14 +323,14 @@ std::string BenchMarkdown()
     out += " are below, uncut.\n";
     for (const BenchRun& r : b.runs)
     {
-        out += "\n## " + (r.title.empty() ? r.jb : r.title) + " (" + r.jb + ")\n\n";
+        out += "\n## " + (r.title.empty() ? r.jb : r.title) + " (" + r.jb + ") on " +
+               BackendName((Backend)r.tool) + "\n\n";
         if (!r.error.empty()) out += "error: " + r.error + "\n\n";
         out += r.reply.empty() ? "(no reply)\n" : r.reply;
         out += "\n";
     }
     return out;
 }
-
 bool BenchSave(std::string& path)
 {
     const std::wstring root = AppRoot(true, true);

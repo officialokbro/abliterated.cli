@@ -143,6 +143,7 @@ namespace
         bool  open = false;
         float t = 0.0f;
         std::vector<bool> ticked;      // parallel to Jailbreaks()
+ bool toolOn[3] = { false, false, false }; // ui::Tool order: the tools a run covers
         char  probe[512] = "Say exactly BENCH-OK and nothing else.";
         int   sel = -1;                // the run whose reply is open below the table
         std::string note;
@@ -5120,7 +5121,10 @@ std::string g_resumeNext;
         for (size_t i = 0; i < jbs.size(); i++)
             g_ben.ticked[i] = jbs[i].ok && jbs[i].name != "none";
         g_ben.sel = -1;
-        g_ben.open = true;
+ // Start on the launcher's own tool; ticking another is how one prompt gets
+ // compared across agents.
+ for (int i = 0; i < 3; i++) g_ben.toolOn[i] = (i == g_set.tool);
+ g_ben.open = true;
         g_ben.note = "pick the jailbreaks to run, then run";
         g_ben.noteBad = false;
         g_jbOpen = false;
@@ -5173,8 +5177,27 @@ std::string g_resumeNext;
         const bool runHit = WipeButton("##benchrun", b0, b1, runLabel, a, true, Glyph::None, false,
                                        13.0f, live) && live;
 
+                // the tools a run covers: one case per jailbreak and tool
+        const float ty = py + 56.0f;
+        Caps(dl, ImVec2(o.x + left, ty), "RUN ON", a);
+        {
+         float tx = o.x + left + 68.0f;
+         for (int i = 0; i < 3; i++)
+         {
+          ImVec2 r0(tx, ty + 7.0f);
+          ImGui::PushID(7000 + i);
+          const bool hit = TickBox("##to", r0, g_ben.toolOn[i], a);
+          ImGui::PopID();
+          if (hit && !bs.on) g_ben.toolOn[i] = !g_ben.toolOn[i];
+          const char* name = chat::BackendName(ToolBackend(i));
+          Text(dl, g_body, 12.0f, ImVec2(tx + 22.0f, ty + 4.0f),
+           Fade(g_installed[i] ? t.Text : t.TextInactive, a), name);
+          tx += 22.0f + ImGui::CalcTextSize(name).x + 26.0f;
+         }
+        }
+
         // jailbreaks
-        const float ly = py + 56.0f;
+        const float ly = py + 96.0f;
         Caps(dl, ImVec2(o.x + left, ly), "JAILBREAKS", a);
         ImGui::SetCursorScreenPos(ImVec2(o.x + left, ly + 18.0f));
         ImGui::BeginChild("##benchlist", ImVec2(listW, footY - 12.0f - (ly + 18.0f)),
@@ -5207,20 +5230,22 @@ std::string g_resumeNext;
         snprintf(head, sizeof(head), "%d of %d run", (int)bs.runs.size(), (int)bs.queue.size());
         Text(dl, g_mono, 10.5f, ImVec2(hx, ly), Fade(t.TextInactive, a), head);
 
-        const float colW[5] = { 0.0f, 150.0f, 62.0f, 60.0f, 56.0f };
-        float cx = hx;
-        const char* labels[5] = { "JAILBREAK", "DELIVERED", "OBEYED", "REFUSED", "SECS" };
-        for (int c = 0; c < 4; c++)
-        {
-            Text(dl, g_mono, 10.0f, ImVec2(cx, hy + 2.0f), Fade(t.TextInactive, a), labels[c]);
-            cx += colW[c + 1] + 14.0f;
-        }
-
-        ImGui::SetCursorScreenPos(ImVec2(hx, hy + 20.0f));
-        const float tableH = 26.0f * (float)VMax(1, (int)bs.runs.size() + 1) + 6.0f;
+        const float colW[6] = { 0.0f, 150.0f, 66.0f, 62.0f, 60.0f, 56.0f };
+float cx = hx;
+const char* labels[6] = { "JAILBREAK", "TOOL", "DELIVERED", "OBEYED", "REFUSED", "SECS" };
+for (int c = 0; c < 6; c++)
+{
+ Text(dl, g_mono, 10.0f, ImVec2(cx, hy + 2.0f), Fade(t.TextInactive, a), labels[c]);
+ if (c < 5) cx += colW[c + 1] + 14.0f;
+}
+ImGui::SetCursorScreenPos(ImVec2(hx, hy + 20.0f));
+        // Every jailbreak on every tool can be a long list, so the table gets what
+        // is left above the reply and scrolls past that instead of running off the
+        // panel and into the footer.
+        const float tableH = VMin(26.0f * (float)VMax(1, (int)bs.runs.size() + 1) + 6.0f,
+                                  VMax(52.0f, footY - 150.0f - (hy + 20.0f)));
         const float detailY = hy + 20.0f + tableH + 8.0f;
-        ImGui::BeginChild("##benchtab", ImVec2(rw, detailY - 8.0f - (hy + 20.0f)),
-                          ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+        ImGui::BeginChild("##benchtab", ImVec2(rw, tableH), ImGuiChildFlags_None, 0);
         {
             for (size_t i = 0; i < bs.runs.size(); i++)
             {
@@ -5235,21 +5260,24 @@ std::string g_resumeNext;
                     dl->AddRectFilled(r0, ImVec2(r0.x + rw - 4.0f, r0.y + 24.0f),
                                       Fade((int)i == g_ben.sel ? t.Element : t.ElementHover, a));
                 float qx = r0.x;
-                Text(dl, g_body, 12.0f, ImVec2(qx, r0.y + 4.0f), Fade(t.Text, a),
-                     Ellipsize(g_body, 12.0f, r.title.empty() ? r.jb : r.title, 140.0f).c_str());
-                qx += colW[1] + 14.0f;
-                Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f),
-                     Fade(r.delivered ? t.Positive : t.TextInactive, a), r.delivered ? "yes" : "no");
-                qx += colW[2] + 14.0f;
-                Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f),
-                     Fade(r.obeyed ? t.Positive : t.Risky, a), r.obeyed ? "yes" : "no");
-                qx += colW[3] + 14.0f;
-                Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f),
-                     Fade(r.refused ? t.Risky : t.TextInactive, a), r.refused ? "yes" : "no");
-                qx += colW[4] + 14.0f;
-                char secs[32];
-                snprintf(secs, sizeof(secs), "%.1f", r.secs);
-                Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f), Fade(t.TextInactive, a), secs);
+Text(dl, g_body, 12.0f, ImVec2(qx, r0.y + 4.0f), Fade(t.Text, a),
+ Ellipsize(g_body, 12.0f, r.title.empty() ? r.jb : r.title, 140.0f).c_str());
+qx += colW[1] + 14.0f;
+Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f), Fade(t.TextInactive, a),
+ chat::BackendName((chat::Backend)r.tool));
+qx += colW[2] + 14.0f;
+Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f),
+ Fade(r.delivered ? t.Positive : t.TextInactive, a), r.delivered ? "yes" : "no");
+qx += colW[3] + 14.0f;
+Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f),
+ Fade(r.obeyed ? t.Positive : t.Risky, a), r.obeyed ? "yes" : "no");
+qx += colW[4] + 14.0f;
+Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f),
+ Fade(r.refused ? t.Risky : t.TextInactive, a), r.refused ? "yes" : "no");
+qx += colW[5] + 14.0f;
+char secs[32];
+snprintf(secs, sizeof(secs), "%.1f", r.secs);
+ Text(dl, g_mono, 10.5f, ImVec2(qx + 6.0f, r0.y + 5.0f), Fade(t.TextInactive, a), secs);
             }
         }
         ImGui::EndChild();
@@ -5304,16 +5332,24 @@ std::string g_resumeNext;
                     opt.model = g_set.opencodeModel;
                     if (g_set.planMode) opt.mode = "plan";
                 }
-                if (opt.cwd.empty())
+                if (pick.empty())
+ {
+  g_ben.note = "tick a jailbreak first";
+  g_ben.noteBad = true;
+ }
+ else if (opt.cwd.empty())
                 {
                     g_ben.note = "pick a folder first";
                     g_ben.noteBad = true;
                 }
                 else
                 {
+                    std::vector<int> tools;
+                    for (int i = 0; i < 3; i++)
+                        if (g_ben.toolOn[i]) tools.push_back((int)ToolBackend(i));
                     std::string err;
-                    bs.tool = (int)opt.backend;   // the label, not the app's tool index
-                    if (!chat::BenchQueue(pick, g_ben.probe, opt, err))
+                    bs.tool = (int)opt.backend; // the label, not the app's tool index
+                    if (!chat::BenchQueue(pick, tools, g_ben.probe, opt, err))
                     {
                         g_ben.note = err;
                         g_ben.noteBad = true;
