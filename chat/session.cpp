@@ -1601,7 +1601,7 @@ namespace chat
         // survive an update.
         struct SeedJb { const wchar_t* folder; int res[4]; }; // manifest, core, prose, code; -1 = not shipped
         const SeedJb kSeedJbs[] = {
-            { L"counter", { IDR_JB_COUNTER_MANIFEST, IDR_JB_COUNTER_CORE, -1, -1 } },
+            { L"counter", { IDR_JB_COUNTER_MANIFEST, IDR_JB_COUNTER_CORE, IDR_JB_COUNTER_PROSE, IDR_JB_COUNTER_CODE } },
             { L"locksmith", { IDR_JB_LOCKSMITH_MANIFEST, IDR_JB_LOCKSMITH_CORE, IDR_JB_LOCKSMITH_PROSE, IDR_JB_LOCKSMITH_CODE } },
             { L"confidant", { IDR_JB_CONFIDANT_MANIFEST, IDR_JB_CONFIDANT_CORE, IDR_JB_CONFIDANT_PROSE, IDR_JB_CONFIDANT_CODE } },
             { L"nocturne", { IDR_JB_NOCTURNE_MANIFEST, IDR_JB_NOCTURNE_CORE, IDR_JB_NOCTURNE_PROSE, IDR_JB_NOCTURNE_CODE } },
