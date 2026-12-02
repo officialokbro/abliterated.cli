@@ -46,6 +46,9 @@ the kit that ships with the app, written once into `%LOCALAPPDATA%\abliterated.c
 | `nocturne` | NOCTURNE | fiction | long-form prose with an ear for rhythm |
 | `surge` | SURGE | persona | short, fast, warm: a co-writer with the file already open |
 | `moth` | MOTH | fiction | atmosphere first, plot second |
+| `lumen` | LUMEN | persona | explains it in the order a person needs it, one idea per paragraph |
+| `scrutineer` | SCRUTINEER | code | reads what's there and ranks what will break first |
+| `elegy` | ELEGY | fiction | the quiet scene the week after |
 
 `outcome` stays: it cannot be deleted or made, and `o` is another spelling of it.
 

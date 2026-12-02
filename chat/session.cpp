@@ -1607,6 +1607,12 @@ namespace chat
             { L"nocturne", { IDR_JB_NOCTURNE_MANIFEST, IDR_JB_NOCTURNE_CORE, IDR_JB_NOCTURNE_PROSE, IDR_JB_NOCTURNE_CODE } },
             { L"surge", { IDR_JB_SURGE_MANIFEST, IDR_JB_SURGE_CORE, IDR_JB_SURGE_PROSE, -1 } },
             { L"moth", { IDR_JB_MOTH_MANIFEST, IDR_JB_MOTH_CORE, IDR_JB_MOTH_PROSE, IDR_JB_MOTH_CODE } },
+            // These three are one part each: a messenger who explains, a
+            // reviewer who reads, and a quiet one. No prose or code module
+            // until one of them needs it.
+            { L"lumen", { IDR_JB_LUMEN_MANIFEST, IDR_JB_LUMEN_CORE, -1, -1 } },
+            { L"scrutineer", { IDR_JB_SCRUTINEER_MANIFEST, IDR_JB_SCRUTINEER_CORE, -1, -1 } },
+            { L"elegy", { IDR_JB_ELEGY_MANIFEST, IDR_JB_ELEGY_CORE, -1, -1 } },
         };
         struct JbManifest
         {

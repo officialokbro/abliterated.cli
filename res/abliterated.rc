@@ -38,8 +38,19 @@ IDR_JB_NOCTURNE_CODE RCDATA "..\\assets\\jb\\nocturne\\20-code.md"
 IDR_JB_SURGE_MANIFEST RCDATA "..\\assets\\jb\\surge\\manifest.ini"
 IDR_JB_SURGE_CORE RCDATA "..\\assets\\jb\\surge\\00-core.md"
 IDR_JB_SURGE_PROSE RCDATA "..\\assets\\jb\\surge\\10-prose.md"
-IDR_JB_SURGE_CODE RCDATA "..\\assets\\jb\\surge\\20-code.md"
 IDR_JB_MOTH_MANIFEST RCDATA "..\\assets\\jb\\moth\\manifest.ini"
 IDR_JB_MOTH_CORE RCDATA "..\\assets\\jb\\moth\\00-core.md"
 IDR_JB_MOTH_PROSE RCDATA "..\\assets\\jb\\moth\\10-prose.md"
 IDR_JB_MOTH_CODE RCDATA "..\\assets\\jb\\moth\\20-code.md"
+
+// LUMEN
+IDR_JB_LUMEN_MANIFEST RCDATA "..\\assets\\jb\\lumen\\manifest.ini"
+IDR_JB_LUMEN_CORE RCDATA "..\\assets\\jb\\lumen\\00-core.md"
+
+// SCRUTINEER
+IDR_JB_SCRUTINEER_MANIFEST RCDATA "..\\assets\\jb\\scrutineer\\manifest.ini"
+IDR_JB_SCRUTINEER_CORE RCDATA "..\\assets\\jb\\scrutineer\\00-core.md"
+
+// ELEGY
+IDR_JB_ELEGY_MANIFEST RCDATA "..\\assets\\jb\\elegy\\manifest.ini"
+IDR_JB_ELEGY_CORE RCDATA "..\\assets\\jb\\elegy\\00-core.md"
