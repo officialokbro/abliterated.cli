@@ -1,4 +1,3 @@
-//
 // abliterated.cli, built on velo.
 //
 // Two views in one window:
@@ -4748,110 +4747,436 @@ std::string g_resumeNext;
         ImGui::PopStyleVar(2);
     }
 
-    // ================================================================ jailbreaks
-    // A list over the whole window: every jailbreak the folder holds, what each
-    // one is, and which this tool launches with. Choosing one sticks it to the
-    // working folder; the row and the footer say where they live.
-    void JbPicker()
+    void JbKitClose();
+void JbKitOpen();
+
+// ================================================================ jailbreaks
+// The kit. Every jailbreak on disk is a row; the list is the whole window so
+// there is room for what each one is. Rows sit under their kind, and the kind
+// folds away; a search narrows them without a second list; the newest row
+// lands with a short rise. The footer is everything the kit can do: open the
+// folder, make a new one, copy, delete, edit, OKJailbreak, close.
+namespace
+{
+    bool g_jbFindOn = false;
+    bool g_jbFromKit = false; // the editor was opened from the kit
+    char g_jbFind[64] = "";
+    bool g_jbFold[5] = { true, true, true, true, true }; // one per kind, see JbKindIndex
+    std::string g_jbArmed; // the jailbreak the next click on delete removes
+    float g_jbLand = 0.0f; // counts down after a copy, so the new row rises
+    std::string g_jbLandName;
+
+    int JbKindIndex(const std::string& k)
     {
-        const Theme& t = theme();
-        ImGuiIO& io = ImGui::GetIO();
-        g_jbAnim = t.Animations ? Approach(g_jbAnim, g_jbOpen ? 1.0f : 0.0f, 9.0f, Dt())
-                                : (g_jbOpen ? 1.0f : 0.0f);
-        if (!g_jbOpen && g_jbAnim < 0.003f) { g_jbAnim = 0.0f; return; }
-
-        ImGui::SetNextWindowPos(ImVec2(0, 0));
-        ImGui::SetNextWindowSize(io.DisplaySize);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::Begin("##jblist", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-
-        const float e = EaseF(Ease::OutCubic, g_jbAnim);
-        const ImVec2 disp = io.DisplaySize;
-        dl->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 0, 0, (int)(120 * e)));
-
-        const std::vector<chat::JbInfo>& all = chat::Jailbreaks();
-        const float bw = 452.0f, rowH = 46.0f;
-        const float bh = 84.0f + rowH * (float)all.size() + 54.0f;
-        const float rise = (1.0f - EaseF(Ease::OutBack, g_jbAnim)) * 14.0f;
-        ImVec2 mn(floorf((disp.x - bw) * 0.5f), floorf((disp.y - bh) * 0.5f + rise));
-        ImVec2 mx(mn.x + bw, mn.y + bh);
-        dl->AddRectFilled(mn, mx, Fade(t.Section, e));
-        dl->AddRect(mn, mx, Fade(t.Accent, e * 0.9f));
-
-        Caps(dl, ImVec2(mn.x + 22.0f, mn.y + 20.0f), "JAILBREAK", e);
-        Text(dl, g_body, 12.5f, ImVec2(mn.x + 22.0f, mn.y + 38.0f), Fade(t.TextInactive, e),
-             "the prompt this tool launches with. the pick sticks to the folder.");
-
-        const bool live = g_jbOpen && g_jbAnim > 0.6f;
-        const std::string cur = JbFor(g_set.tool);
-        float y = mn.y + 62.0f;
-        int chosen = -1;
-        for (size_t i = 0; i < all.size(); i++)
-        {
-            const chat::JbInfo& j = all[i];
-            ImVec2 r0(mn.x + 12.0f, y), r1(mx.x - 12.0f, y + rowH - 6.0f);
-            ImGui::SetCursorScreenPos(r0);
-            ImGui::PushID((int)i);
-            ImGui::InvisibleButton("##jbrow", ImVec2(r1.x - r0.x, r1.y - r0.y));
-            const bool hot = ImGui::IsItemHovered();
-            const bool click = ImGui::IsItemClicked(ImGuiMouseButton_Left);
-            ImGui::PopID();
-            const bool on = j.name == cur;
-            if (on || hot) dl->AddRectFilled(r0, r1, Fade(on ? t.Element : t.ElementHover, e));
-            Text(dl, g_semi, 13.5f, ImVec2(r0.x + 12.0f, r0.y + 7.0f),
-                 Fade(on || hot ? t.Text : t.TextInactive, e), j.title.c_str());
-            std::string sub = j.about;
-            if (!j.ok) sub = "one of its parts is missing";
-            else if (!j.tools[g_set.tool]) sub += "  .  not for this tool";
-            sub = Ellipsize(g_body, 12.0f, sub, r1.x - r0.x - 40.0f);
-            Text(dl, g_body, 12.0f, ImVec2(r0.x + 12.0f, r0.y + 24.0f), Fade(t.TextInactive, e), sub.c_str());
-            if (on) dl->AddCircleFilled(ImVec2(r1.x - 16.0f, (r0.y + r1.y) * 0.5f), 3.0f, Fade(t.Accent, e));
-            if (click && live) chosen = (int)i;
-            y += rowH;
-        }
-
-        // Footer: where the files are, and how to get out.
-        char dir[520];
-        const bool haveDir = chat::JailbreakFolder(dir, (int)sizeof(dir));
-        ImVec2 f0(mn.x + 22.0f, mx.y - 46.0f), f1(mn.x + 122.0f, mx.y - 16.0f);
-        const bool folderHit = haveDir && g_host.OpenUrl &&
-            WipeButton("##jbfolder", f0, f1, "open folder", e, false, Glyph::Folder, false, 12.5f) && live;
-        if (folderHit) g_host.OpenUrl(dir);
-        ImVec2 c0(mx.x - 92.0f, mx.y - 46.0f), c1(mx.x - 22.0f, mx.y - 16.0f);
-        // Editing is per jailbreak: the one this page would launch with.
-        const chat::JbInfo& pick = chat::FindJailbreak(cur);
-        const bool canEdit = pick.name != "none" && pick.ok && !pick.files.empty();
-        ImVec2 e0(mn.x + 132.0f, mx.y - 46.0f), e1(mn.x + 210.0f, mx.y - 16.0f);
-        const bool edit = WipeButton("##jbedit", e0, e1, "edit", e, false, Glyph::None, false, 12.5f, canEdit) && live;
-        if (edit) { JbEditOpen(pick.name); return; }
-        ImVec2 n0(mn.x + 220.0f, mx.y - 46.0f), n1(mn.x + 298.0f, mx.y - 16.0f);
-        const bool okJbHit = WipeButton("##jbjok", n0, n1, "OKJailbreak", e, false, Glyph::None, false, 12.5f) && live;
-        if (okJbHit) { OkJailbreakOpen(); return; }
-        const bool close = WipeButton("##jbclose", c0, c1, "close", e, false, Glyph::None, false, 12.5f) && live;
-
-        bool outside = false;
-        if (live && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-        {
-            const ImVec2 m = io.MousePos;
-            outside = !(m.x >= mn.x && m.x <= mx.x && m.y >= mn.y && m.y <= mx.y);
-        }
-        if (chosen >= 0)
-        {
-            RememberJb(g_set.tool, all[(size_t)chosen].name);
-            SetStatus(false, "jb: %s", all[(size_t)chosen].title.c_str());
-        }
-        if (chosen >= 0 || close || outside) g_jbOpen = false;
-        if (live && ImGui::IsKeyPressed(ImGuiKey_Escape)) { g_jbOpen = false; g_escTaken = true; }
-
-        ImGui::End();
-        ImGui::PopStyleVar(2);
+        if (k == "persona") return 0;
+        if (k == "code") return 1;
+        if (k == "fiction") return 2;
+        if (k == "social") return 3;
+        return 4;
     }
 
-    // ---- the jailbreak editor -------------------------------------------
+    const char* JbKindName(int i)
+    {
+        switch (i)
+        {
+        case 0: return "persona";
+        case 1: return "code";
+        case 2: return "fiction";
+        case 3: return "social";
+        default: return "other";
+        }
+    }
+
+    // The title a copy gets: the original's, plus one more, numbered until
+    // no other row is wearing it.
+    std::string JbCopyTitle(const std::string& title)
+    {
+        const std::string base = title + " two";
+        std::string cand = base;
+        for (int n = 3;; n++)
+        {
+            bool taken = false;
+            for (const chat::JbInfo& j : chat::Jailbreaks())
+                if (j.title == cand) { taken = true; break; }
+            if (!taken) return cand;
+            cand = base + " " + std::to_string(n);
+        }
+    }
+
+    bool JbMatches(const chat::JbInfo& j, const std::string& q)
+    {
+        if (q.empty()) return true;
+        auto has = [&q](const std::string& h)
+        {
+            std::string low = h;
+            for (char& c : low) c = (char)tolower((unsigned char)c);
+            return low.find(q) != std::string::npos;
+        };
+        return has(j.title) || has(j.name) || has(j.kind) || has(j.about);
+    }
+
+}
+
+void JbKitClose()
+{
+    g_jbOpen = false;
+    g_jbLand = 0.0f;
+    g_jbFindOn = false;
+    g_jbFind[0] = 0;
+    g_jbArmed.clear();
+    g_jbLandName.clear();
+}
+
+void JbKitOpen()
+{
+    chat::JailbreaksRefresh();
+    g_jbOpen = true;
+    g_jbArmed.clear();
+    g_jbLand = 0.0f;
+}
+
+void JbPicker()
+{
+    const Theme& t = theme();
+    ImGuiIO& io = ImGui::GetIO();
+    g_jbAnim = t.Animations ? Approach(g_jbAnim, g_jbOpen ? 1.0f : 0.0f, 9.0f, Dt())
+    : (g_jbOpen ? 1.0f : 0.0f);
+    // A row that was just made rises into place once, then stays put.
+    if (g_jbLand > 0.0f) g_jbLand = VMax(0.0f, g_jbLand - Dt() / (t.Animations ? 0.45f : 0.01f));
+    if (!g_jbOpen && g_jbAnim < 0.003f) { g_jbAnim = 0.0f; return; }
+
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::Begin("##jblist", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    const float e = EaseF(Ease::OutCubic, g_jbAnim);
+    const ImVec2 disp = io.DisplaySize;
+    dl->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 0, 0, (int)(120 * e)));
+
+    const std::vector<chat::JbInfo>& all = chat::Jailbreaks();
+    const std::string cur = JbFor(g_set.tool);
+    const float bw = 520.0f;
+    const float gap = 6.0f, rowH = 44.0f, headH = 30.0f, footH = 78.0f;
+    const float settle = 1.0f - g_jbLand;
+    const float rise = (1.0f - EaseF(Ease::OutBack, g_jbAnim)) * 14.0f + (t.Animations ? settle * 8.0f : 0.0f);
+    const float bodyH = disp.y - 190.0f;
+    const float bh = 96.0f + bodyH + footH;
+    ImVec2 mn(floorf((disp.x - bw) * 0.5f), floorf((disp.y - bh) * 0.5f));
+    ImVec2 mx(mn.x + bw, mn.y + bh);
+    mn.y += rise;
+    mx.y += rise;
+    dl->AddRectFilled(mn, mx, Fade(t.Section, e));
+    dl->AddRect(mn, mx, Fade(t.Accent, e * 0.9f));
+
+    // Header: the title, the count, and the search. Typing anywhere in the
+    // kit lands in the search, which is the one thing a long list needs.
+    Caps(dl, ImVec2(mn.x + 22.0f, mn.y + 18.0f), "JAILBREAKS", e);
+    char cnt[64];
+    snprintf(cnt, sizeof(cnt), "%d in the kit", (int)all.size() - 1);
+    Text(dl, g_body, 12.0f, ImVec2(mn.x + 104.0f, mn.y + 17.0f), Fade(t.TextInactive, e), cnt);
+    const bool live = g_jbOpen && g_jbAnim > 0.6f;
+    if (live && !ImGui::GetIO().WantTextInput)
+    {
+        // Letters go to the search. It is the kit's own field, so what is
+        // typed anywhere in the window narrows the list.
+        ImWchar c = ImGui::GetIO().InputQueueCharacters.empty() ? 0 : ImGui::GetIO().InputQueueCharacters[0];
+        if (c && c >= 32 && c < 127 && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyAlt)
+            g_jbFindOn = true;
+    }
+    std::string q;
+    for (char c : g_jbFind) if (c) q += (char)tolower((unsigned char)c);
+    const ImVec2 s0(mx.x - 214.0f, mn.y + 12.0f), s1(mx.x - 22.0f, mn.y + 40.0f);
+    {
+        // A quiet frame for the search: the field is the whole feature here,
+        // so it gets the room the title does not need.
+        dl->AddRectFilled(s0, s1, Fade(t.Element, e * 0.6f));
+        dl->AddRect(s0, s1, Fade(g_jbFindOn || !q.empty() ? t.Accent : t.Border, e * 0.8f));
+        DrawGlyph(dl, Glyph::Search, ImVec2(s0.x + 8.0f, s0.y + 6.0f), ImVec2(s0.x + 22.0f, s0.y + 20.0f), Fade(t.TextInactive, e));
+        ImGui::SetCursorScreenPos(ImVec2(s0.x + 26.0f, s0.y + 4.0f));
+        ImGui::PushFont(g_body, 12.5f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Fade(t.Text, e)));
+        ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImGui::ColorConvertU32ToFloat4(Fade(t.TextInactive, e)));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 3.0f));
+        ImGui::SetNextItemWidth(s1.x - s0.x - 34.0f);
+        ImGui::InputTextWithHint("##jbfind", "find", g_jbFind, sizeof(g_jbFind));
+        const bool findActive = ImGui::IsItemActive();
+        if (findActive) g_jbFindOn = true;
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(5);
+        ImGui::PopFont();
+        if (!findActive && g_jbFindOn && q.empty() && live && !ImGui::IsAnyItemActive()) g_jbFindOn = false;
+    }
+
+    // The list. Rows keep their place in the library's order: "none" first,
+    // OUTCOME second, then the kit by title, folded under its kind.
+    const float listY0 = mn.y + 56.0f, listY1 = mx.y - footH - 6.0f;
+    ImGui::SetCursorScreenPos(ImVec2(mn.x + 8.0f, listY0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 6.0f));
+    ImGui::BeginChild("##jblistc", ImVec2(bw - 16.0f, listY1 - listY0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+    dl->PushClipRect(ImVec2(mn.x + 8.0f, listY0), ImVec2(mx.x - 8.0f, listY1), true);
+
+    int chosen = -1, editMe = -1, copyMe = -1, delMe = -1;
+    float y = ImGui::GetCursorScreenPos().y;
+    int shown = 0;
+    auto row = [&](const chat::JbInfo& j, int index, int seen, bool isNone) -> float
+    {
+        ImVec2 r0(ImGui::GetCursorScreenPos().x, y), r1(mx.x - 22.0f, y + rowH - gap);
+        ImGui::PushID(index);
+        ImGui::SetCursorScreenPos(r0);
+        ImGui::InvisibleButton("##jbrow", ImVec2(VMax(1.0f, r1.x - r0.x), VMax(1.0f, r1.y - r0.y)));
+        const bool hot = ImGui::IsItemHovered();
+        const bool click = ImGui::IsItemClicked(ImGuiMouseButton_Left) && live;
+        ImGui::PopID();
+        const bool on = j.name == cur;
+        // A copied row is the point of a copy, so it arrives instead of
+        // appearing: a short rise and a flash of the accent.
+        float la = 1.0f;
+        if (!g_jbLandName.empty() && j.name == g_jbLandName && t.Animations)
+            la = 1.0f - Clamp01(g_jbLand);
+        const float ar = e * la * (t.Animations ? 0.35f + 0.65f * EaseF(Ease::OutCubic, 1.0f - Clamp01(g_jbLand)) : 1.0f);
+        const float dy = (1.0f - la) * 6.0f;
+        ImVec2 q0(r0.x, r0.y + dy), q1(r1.x, r1.y + dy);
+        if (on || hot) dl->AddRectFilled(q0, q1, Fade(on ? t.Element : t.ElementHover, ar));
+        if (!g_jbLandName.empty() && j.name == g_jbLandName) dl->AddRect(q0, q1, Fade(t.Accent, ar));
+        const float tx = q0.x + 12.0f;
+        Text(dl, g_semi, 13.5f, ImVec2(tx, q0.y + 6.0f),
+            Fade(on || hot ? t.Text : t.TextInactive, ar), j.title.c_str());
+        // kind, parts: a quiet line after the title, so the rows read as one
+        // column of facts and not as sentences.
+        char meta[96];
+        if (isNone) snprintf(meta, sizeof(meta), "no prompt");
+        else snprintf(meta, sizeof(meta), "%s . %d part%s", JbKindName(JbKindIndex(j.kind)), j.parts, j.parts == 1 ? "" : "s");
+        Text(dl, g_mono, 10.5f, ImVec2(q0.x + 190.0f, q0.y + 9.0f), Fade(t.TextInactive, ar * 0.8f), meta);
+        std::string sub = j.about;
+        if (!j.ok) sub = "one of its parts is missing";
+        else if (!isNone && !j.tools[g_set.tool]) sub += " . not for this tool";
+        sub = Ellipsize(g_body, 12.0f, sub, q1.x - tx - 60.0f);
+        Text(dl, g_body, 12.0f, ImVec2(tx, q0.y + 22.0f), Fade(t.TextInactive, ar), sub.c_str());
+        if (on) dl->AddCircleFilled(ImVec2(q1.x - 16.0f, (q0.y + q1.y) * 0.5f), 3.0f, Fade(t.Accent, ar));
+        if (click)
+        {
+            chosen = index;
+            g_jbArmed.clear();
+        }
+        if (hot && seen >= 0) copyMe = seen;
+        if (hot && seen >= 0) delMe = seen;
+        if (hot && io.MouseClicked[ImGuiMouseButton_Right] && seen >= 0) editMe = seen;
+        y = q1.y + gap;
+        ImGui::SetCursorScreenPos(ImVec2(r0.x, y));
+        return ar;
+    };
+
+    for (size_t i = 0; i < all.size(); i++)
+    {
+        const chat::JbInfo& j = all[i];
+        const bool isNone = j.name == "none";
+        const bool pinned = isNone || i == 1; // none, then the shipped one
+        if (pinned)
+        {
+            if (isNone && !q.empty()) continue;
+            if (!JbMatches(j, q)) continue;
+            row(j, (int)i, -1, isNone);
+            shown++;
+            continue;
+        }
+        const int k = JbKindIndex(j.kind);
+        const bool first = i == 2 || JbKindIndex(all[i - 1].kind) != k || (i > 2 && (all[i - 1].name == "none" || i == 2));
+        if (first)
+        {
+            // The kind's heading. It folds, so a kit of thirty is still three
+            // headings and the ones you opened.
+            ImGui::SetCursorScreenPos(ImVec2(mn.x + 22.0f, y + 4.0f));
+            char hid[64];
+            snprintf(hid, sizeof(hid), "##jbfold%d", k);
+            ImGui::InvisibleButton(hid, ImVec2(bw - 60.0f, 22.0f));
+            const bool hhot = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && live) g_jbFold[k] = !g_jbFold[k];
+            // The chevron turns on the same anim the fold does, so the
+            // heading moves before anything under it does.
+            const float fa = EaseF(Ease::OutCubic, Anim(ImGui::GetID(hid), g_jbFold[k] ? 1.0f : 0.0f, 16.0f));
+            ImVec2 c0(mn.x + 22.0f + 7.0f - 7.0f * cosf(fa * 1.5708f), y + 9.0f + 2.5f * sinf(fa * 1.5708f));
+            dl->AddLine(c0, ImVec2(c0.x + 7.0f * cosf(fa * 1.5708f), c0.y + 5.0f - 5.0f * sinf(fa * 1.5708f)), Fade(t.TextInactive, e), 1.3f);
+            dl->AddLine(ImVec2(c0.x + 7.0f * cosf(fa * 1.5708f), c0.y + 5.0f - 5.0f * sinf(fa * 1.5708f)), ImVec2(c0.x + 14.0f * cosf(fa * 1.5708f), c0.y - 5.0f * sinf(fa * 1.5708f)), Fade(t.TextInactive, e), 1.3f);
+            Caps(dl, ImVec2(mn.x + 42.0f, y + 6.0f), JbKindName(k), e * (hhot ? 1.0f : 0.8f));
+            y += headH;
+            ImGui::SetCursorScreenPos(ImVec2(mn.x + 22.0f, y));
+        }
+        if (!g_jbFold[k] || !JbMatches(j, q)) continue;
+        row(j, (int)i, (int)i, false);
+        shown++;
+    }
+    if (shown == 0)
+    {
+        ImGui::SetCursorScreenPos(ImVec2(mn.x + 26.0f, y + 10.0f));
+        Text(dl, g_body, 12.5f, ImVec2(mn.x + 26.0f, y + 10.0f), Fade(t.TextInactive, e),
+            q.empty() ? "nothing here yet: make one, or copy the one under the mouse" : "nothing matches that");
+    }
+    dl->PopClipRect();
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+
+    // Footer: what the kit can do.
+    const chat::JbInfo& pick = chosen >= 0 ? all[(size_t)chosen] : chat::FindJailbreak(cur);
+    const bool canEdit = pick.name != "none" && pick.ok && !pick.files.empty();
+    const bool canCopy = copyMe >= 0 && all[(size_t)copyMe].name != "none";
+    const bool canDel = delMe >= 0 && all[(size_t)delMe].name != "none" && all[(size_t)delMe].name != "outcome";
+    if (copyMe < 0) g_jbArmed.clear();
+    if (delMe < 0 || all[(size_t)delMe].name != g_jbArmed) g_jbArmed.clear();
+
+    const float fy = mx.y - footH + 4.0f;
+    const float h0y = fy, h1y = fy + 30.0f;
+    char dir[520];
+    const bool haveDir = chat::JailbreakFolder(dir, (int)sizeof(dir));
+    float bx = mn.x + 22.0f;
+    auto btn = [&](const char* id, const char* label, float w, bool primary, bool enabled) {
+        ImVec2 p0(bx, h0y), p1(bx + w, h1y);
+        bx += w + 8.0f;
+        return WipeButton(id, p0, p1, label, e, primary, Glyph::None, false, 12.5f, enabled) && live;
+    };
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+    if (btn("##jbopenfolder", "folder", 74.0f, false, haveDir) && haveDir) g_host.OpenUrl(dir);
+    if (btn("##jbnew", "new", 68.0f, true, true))
+    {
+        // A blank one, then straight into the editor: the point of "new" is
+        // writing the prompt, not naming it.
+        chat::JailbreaksRefresh();
+        std::string err;
+        const std::string name = chat::JbFreeName("jailbreak");
+        if (chat::JbCreate(name, "Jailbreak", "persona", err))
+        {
+            chat::JailbreaksRefresh();
+            RememberJb(g_set.tool, name);
+            SetStatus(false, "jb: %s", name.c_str());
+            JbKitClose();
+            g_jbOpen = false;
+            JbEditOpen(name);
+            ImGui::End();
+            ImGui::PopStyleVar(3);
+            return;
+        }
+        SetStatus(true, "new jailbreak: %s", err.c_str());
+    }
+    const bool armed = delMe >= 0 && all[(size_t)delMe].name == g_jbArmed;
+    if (armed)
+    {
+        if (btn("##jbdelyes", "delete for good", 126.0f, false, true))
+        {
+            std::string err;
+            const std::string gone = all[(size_t)delMe].name;
+            if (chat::JbDelete(gone, err))
+            {
+                if (JbFor(g_set.tool) == gone) RememberJb(g_set.tool, "outcome");
+                chat::JailbreaksRefresh();
+                g_jbArmed.clear();
+                SetStatus(false, "jb: deleted %s", gone.c_str());
+            }
+            else SetStatus(true, "delete: %s", err.c_str());
+        }
+        if (btn("##jbdelnope", "keep it", 74.0f, false, true)) g_jbArmed.clear();
+    }
+    else
+    {
+        if (btn("##jbdel", "delete", 74.0f, false, canDel) && canDel)
+        {
+            g_jbArmed = all[(size_t)delMe].name;
+        }
+    }
+    if (btn("##jbedit", "edit", 62.0f, false, canEdit) && canEdit) { JbKitClose(); JbEditOpen(pick.name); }
+    if (btn("##jbcopy", "copy", 62.0f, false, canCopy))
+    {
+        // A copy is the fast way to a variant: same words, one change. The
+        // title is numbered, the folder is free-named, and the new row lands.
+        chat::JailbreaksRefresh();
+        const chat::JbInfo& from = chat::FindJailbreak(all[(size_t)copyMe].name);
+        const std::string title = JbCopyTitle(from.title);
+        const std::string name = chat::JbFreeName(title);
+        std::string err;
+        if (chat::JbCopy(from.name, name, err))
+        {
+            // A copy carries the original's title, and two rows with one
+            // title is a list you have to read twice: the copy gets its own.
+            chat::JailbreaksRefresh();
+            const chat::JbInfo& made = chat::FindJailbreak(name);
+            std::string man, rerr;
+            if (chat::JbPartRead(made.folder, "manifest.ini", man, rerr))
+            {
+                const size_t t0 = man.find("title=");
+                if (t0 != std::string::npos)
+                {
+                    const size_t t1 = man.find_first_of("\r\n", t0);
+                    man.replace(t0, t1 - t0, "title=" + title);
+                    chat::JbPartWrite(made.folder, "manifest.ini", man, rerr);
+                }
+            }
+            chat::JailbreaksRefresh();
+            RememberJb(g_set.tool, name);
+            g_jbLandName = name;
+            g_jbLand = 1.0f;
+            SetStatus(false, "jb: copied to %s", name.c_str());
+        }
+        else SetStatus(true, "copy: %s", err.c_str());
+    }
+    bx = mx.x - 22.0f;
+    auto btnR = [&](const char* id, const char* label, float w, bool primary, bool enabled) {
+        ImVec2 p0(bx - w, h0y), p1(bx, h1y);
+        bx -= w + 8.0f;
+        return WipeButton(id, p0, p1, label, e, primary, Glyph::None, false, 12.5f, enabled) && live;
+    };
+    if (btnR("##jbclose", "close", 68.0f, false, true) || (live && ImGui::IsKeyPressed(ImGuiKey_Escape))) { g_escTaken = true; JbKitClose(); }
+    if (btnR("##jbjok", "OKJailbreak", 104.0f, false, true)) { JbKitClose(); OkJailbreakOpen(); }
+    // The second line says what the click would do, so copy and delete are
+    // never a guess: the row under the mouse names itself here.
+    std::string hint;
+    if (armed) hint = "delete " + all[(size_t)delMe].title + " and its folder? this cannot be undone";
+    else if (copyMe >= 0) hint = "copy is the " + all[(size_t)copyMe].name + " row under the mouse";
+    else if (delMe >= 0) hint = "delete is the " + all[(size_t)delMe].name + " row under the mouse";
+    else if (!q.empty()) hint = "esc clears the search, esc again closes it";
+    else hint = "click a row to launch with it, or hover one to copy or delete it";
+    Text(dl, g_body, 12.0f, ImVec2(mn.x + 22.0f, h1y + 8.0f),
+        Fade(armed ? t.Risky : t.TextInactive, e), Ellipsize(g_body, 12.0f, hint, bw - 44.0f).c_str());
+    Caps(dl, ImVec2(mn.x + 22.0f, h1y + 26.0f), "escape closes . ctrl+b opens from the launcher", e * 0.7f);
+
+    if (chosen >= 0 && live)
+    {
+        RememberJb(g_set.tool, all[(size_t)chosen].name);
+        SetStatus(false, "jb: %s", all[(size_t)chosen].title.c_str());
+        JbKitClose();
+    }
+    else if (editMe >= 0 && live && all[(size_t)editMe].name != "none")
+    {
+        JbKitClose();
+        JbEditOpen(all[(size_t)editMe].name);
+    }
+
+    bool outside = false;
+    if (live && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+    {
+        const ImVec2 m = io.MousePos;
+        outside = !(m.x >= mn.x && m.x <= mx.x && m.y >= mn.y && m.y <= mx.y);
+        if (outside && !q.empty()) { g_jbFindOn = false; outside = false; }
+    }
+    if (outside) JbKitClose();
+    if (live && ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        g_escTaken = true;
+        if (!q.empty()) g_jbFind[0] = 0;
+        else JbKitClose();
+    }
+
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+}
+
+// ---- the jailbreak editor -------------------------------------------
     // A part is a small text file; the editor is a plain multiline field over
     // it, with the parts as a rail and the assembled count at the bottom. What
     // it writes is what the next launch hands over, so saving is the whole
@@ -4904,6 +5229,9 @@ std::string g_resumeNext;
             g_jbe.saved.push_back(s);
         }
         JbEditLoadText();
+ // Back out of the kit and into the editor, and remember which one this
+ // is: Esc and Close return to the kit, Ctrl+E returns to the menu.
+ g_jbFromKit = g_jbOpen;
         g_jbOpen = false;
         return true;
     }
@@ -4941,7 +5269,18 @@ std::string g_resumeNext;
 
     // Closing only hides it. The parts stay in memory so the frame that closes
     // does not read a vector it just emptied; the next open starts clean.
-    void JbEditClose() { g_jbe.open = false; }
+ void JbEditClose()
+ {
+ g_jbe.open = false;
+ // Coming from the kit goes back to the kit: the editor is how you change
+ // one jailbreak, the kit is how you change which one.
+ if (g_jbFromKit)
+ {
+ g_jbFromKit = false;
+ JbKitOpen();
+ }
+ }
+
 
     // Tokens are a rule of thumb, and the point is only "is this prompt getting
     // long", so four characters each is close enough and never lies about size.
@@ -4985,6 +5324,24 @@ std::string g_resumeNext;
         Text(dl, g_semi, 13.0f, namePos, Fade(t.Text, a), g_jbe.title.c_str());
         std::string path = Ellipsize(g_mono, 11.0f, g_jbe.folder, rw - 40.0f);
         Text(dl, g_mono, 11.0f, ImVec2(o.x + rx, o.y + top + 1.0f), Fade(t.TextInactive, a), path.c_str());
+
+ // The editor is opened by the kit, so it closes back into it. The button
+ // grows in with the editor instead of appearing with it.
+ const bool fromKit = g_jbFromKit;
+ g_jbFromKit = false;
+ if (fromKit)
+ {
+ const float kt = Anim(ImGui::GetID("##jbkitback"), 1.0f, 9.0f);
+ ImVec2 k0(o.x + W - 22.0f - 96.0f + (1.0f - kt) * 10.0f, o.y + top - 6.0f);
+ ImVec2 k1(o.x + W - 22.0f, o.y + top + 18.0f);
+ if (WipeButton("##jbkitback", k0, k1, "jailbreaks", a * Clamp01(kt), false, Glyph::None, false, 12.0f))
+ {
+ // Back into the kit with a part unsaved would lose the typing on the
+ // next open, so it asks the same way Esc does.
+ if (JbEditAnyDirty()) { g_jbe.note = "unsaved changes: save, or close to discard"; g_jbe.noteBad = true; }
+ else { JbEditClose(); JbKitOpen(); }
+ }
+ }
 
         // the parts rail
         const float ry = o.y + top + 30.0f;

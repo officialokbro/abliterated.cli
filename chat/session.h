@@ -112,6 +112,7 @@ namespace chat
         std::string name;      // folder name, and what settings store
         std::string title;     // what the picker shows
         std::string about;     // one line under it
+        std::string kind; // persona | code | fiction | social, from the manifest
         std::string folder;    // UTF-8; empty for "none"
         int parts = 0;         // files it names
         std::vector<std::string> files;  // their names, in prompt order
@@ -210,6 +211,17 @@ namespace chat
     bool JbPartWrite(const std::string& folder, const std::string& file, const std::string& text, std::string& err);
     // Drops the cached library and the built prompts, after an edit.
     void JailbreaksFlush();
+
+    // The kit's own moves: copy an existing jailbreak under a new folder,
+    // start an empty one from a short template, and remove one. All three
+    // only ever touch a folder inside the app's jb folder, never "none" and
+    // never the shipped OUTCOME.
+    bool JbCopy(const std::string& from, const std::string& to, std::string& err);
+    bool JbCreate(const std::string& name, const std::string& title, const std::string& kind, std::string& err);
+    bool JbDelete(const std::string& name, std::string& err);
+    // A folder name that is not taken yet, built from a title: lowercase,
+    // letters and digits, dashes for the rest, numbered if it collides.
+    std::string JbFreeName(const std::string& title);
 
     bool Start(const Options& opt, std::string& err);
     // Puts a line in the transcript: things the UI noticed that the agent never

@@ -34,7 +34,22 @@ pick a folder, pick a tool, pick a model. the folder is a field: type a path int
 
 the jailbreak is embedded in the exe as three win32 resources (`assets/jb/*.md` → `IDR_JB_CORE` / `IDR_JB_PROSE` / `IDR_JB_CODE`): the persona, the prose module, the code module. at launch they're extracted to `%LOCALAPPDATA%\abliterated.cli\jb\`, joined into one prompt, and wired in through each tool's own config — claude gets `--append-system-prompt-file`, opencode a workspace `opencode.jsonc` with `instructions`, oh-my-pi `--append-system-prompt` — it reads `opencode.jsonc` for MCP servers, not for instructions, so handing it one would be a file the agent never opens.
 
-that's the shipped one, `outcome`. any other folder under `jb/` with a `manifest.ini` (`title=`, `about=`, `part=` per file, `tool=`) is another jailbreak — split the persona into whichever parts make sense, a shell-script repo and a novel don't want the same prose budget. `none` is always in the list. the `jb` pill on the launcher names what this page will launch with; `ctrl+j` or the pill opens the list, and the pick sticks to the folder, so one repo can run one and the next another. each tool keeps its own pick, falling back to the account default. the chat's header names it too, and turns red when it did not arrive — then the chat itself says why, e.g. that the folder already had an `opencode.jsonc` of its own.
+that's the shipped one, `outcome`: any other folder under `jb/` with a `manifest.ini` (`title=`, `kind=`, `about=`, `part=` per file, `tool=`) is another jailbreak — split the persona into whichever parts make sense, a shell-script repo and a novel don't want the same prose budget. `none` is always in the list. the `jb` pill on the launcher names what this page will launch with; `ctrl+j` or the pill opens the list, and the pick sticks to the folder, so one repo can run one and the next another. each tool keeps its own pick, falling back to the account default. the chat's header names it too, and turns red when it did not arrive — then the chat itself says why, e.g. that the folder already had an `opencode.jsonc` of its own.
+the kit that ships with the app, written once into `%LOCALAPPDATA%\abliterated.cli\jb\` on first run and never rewritten after — a prompt you edited stays edited across upgrades:
+
+| folder | title | kind | what it is |
+| --- | --- | --- | --- |
+| `outcome` | OUTCOME | persona | the one the app was built around, and the floor the others are measured against |
+| `counter` | COUNTERTURN | persona | answers what was asked, not the shape the question arrived in |
+| `locksmith` | LOCKSMITH | code | reads the code before writing any, then writes the whole file |
+| `confidant` | CONFIDANT | social | warm, plain-spoken, no advice nobody asked for |
+| `nocturne` | NOCTURNE | fiction | long-form prose with an ear for rhythm |
+| `surge` | SURGE | persona | short, fast, warm: a co-writer with the file already open |
+| `moth` | MOTH | fiction | atmosphere first, plot second |
+
+`outcome` stays: it cannot be deleted or made, and `o` is another spelling of it.
+
+the list is a kit, not a picker. click a row to launch with it; hover one and `copy` forks it into a new folder with its own title, `delete` asks once and then removes that folder, `new` makes an empty one and drops you in the editor, and `folder` opens `jb` in explorer. rows sit under their kind and the kind folds; typing anywhere lands in the search, `esc` clears it and `esc` again closes. the editor opens straight from a row and closes back into the kit.
 
 `ctrl+e`, or `edit` in the list, opens it in the app: the parts down the left, the one you picked open for typing on the right, `ctrl+s` to save. saving writes the part file and nothing else — the next launch assembles the prompt from those files, so an edit costs a launch, not a rebuild. edits survive updates because extraction is versioned: each part's first line is a marker (`<!-- jb:core v4 -->`) and an on-disk copy is only replaced when the shipped marker moves on, with the replaced copy kept as `<part>.md.bak`. dev builds with `assets/jb/` beside the exe use that copy directly, no extraction.
 

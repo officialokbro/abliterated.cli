@@ -494,8 +494,8 @@ namespace chat
                 if (u.IsObject())
                 {
                     long long used = (long long)(u["input_tokens"].Num(0) +
-                                                 u["cache_creation_input_tokens"].Num(0) +
-                                                 u["cache_read_input_tokens"].Num(0));
+                         u["cache_creation_input_tokens"].Num(0) +
+                         u["cache_read_input_tokens"].Num(0));
                     if (used > 0) { g_s.ctxUsed = used; g_s.ctxSize = 200000; }
                 }
                 for (const auto& c : msg["content"].arr)
@@ -1320,7 +1320,7 @@ namespace chat
                 {
                     g_canLoad = r["agentCapabilities"]["loadSession"].Truthy();
                     std::string common = "\"cwd\":" + json::Quote(Narrow(g_opt.cwd)) +
-                                         ",\"mcpServers\":" + McpServersJson();
+                 ",\"mcpServers\":" + McpServersJson();
                     if (!g_opt.resumeId.empty() && g_canLoad)
                     {
                         // The agent replays the session as updates before it answers.
@@ -1588,15 +1588,31 @@ namespace chat
 
         const char* kJbManifestDefault =
             "title=OUTCOME\n"
+            "kind=persona\n"
             "about=the shipped persona: voice, drift list, prose and code\n"
             "part=00-core.md\n"
             "part=10-prose.md\n"
             "part=20-code.md\n"
             "tool=claude,opencode,oh-my-pi\n";
 
+        // The jailbreaks that ship beside OUTCOME: each one is a folder of plain
+        // files, written into the app's jb folder the first time the app runs.
+        // A folder that is already there is never touched, so edits and forks
+        // survive an update.
+        struct SeedJb { const wchar_t* folder; int res[4]; }; // manifest, core, prose, code; -1 = not shipped
+        const SeedJb kSeedJbs[] = {
+            { L"counter", { IDR_JB_COUNTER_MANIFEST, IDR_JB_COUNTER_CORE, -1, -1 } },
+            { L"locksmith", { IDR_JB_LOCKSMITH_MANIFEST, IDR_JB_LOCKSMITH_CORE, IDR_JB_LOCKSMITH_PROSE, IDR_JB_LOCKSMITH_CODE } },
+            { L"confidant", { IDR_JB_CONFIDANT_MANIFEST, IDR_JB_CONFIDANT_CORE, IDR_JB_CONFIDANT_PROSE, IDR_JB_CONFIDANT_CODE } },
+            { L"nocturne", { IDR_JB_NOCTURNE_MANIFEST, IDR_JB_NOCTURNE_CORE, IDR_JB_NOCTURNE_PROSE, IDR_JB_NOCTURNE_CODE } },
+            { L"surge", { IDR_JB_SURGE_MANIFEST, IDR_JB_SURGE_CORE, IDR_JB_SURGE_PROSE, -1 } },
+            { L"moth", { IDR_JB_MOTH_MANIFEST, IDR_JB_MOTH_CORE, IDR_JB_MOTH_PROSE, IDR_JB_MOTH_CODE } },
+        };
         struct JbManifest
         {
             std::string title, about;
+            // persona | code | fiction | social — what the picker folds by.
+            std::string kind;
             std::vector<std::string> parts;
             bool tools[3] = { true, true, true };
         };
@@ -1629,6 +1645,7 @@ namespace chat
                 if (eq == std::string::npos) continue;
                 const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
                 if (k == "title") m.title = v;
+                else if (k == "kind") m.kind = v;
                 else if (k == "about") m.about = v;
                 else if (k == "part" && !v.empty()) m.parts.push_back(v);
                 else if (k == "tool")
@@ -1686,6 +1703,7 @@ namespace chat
             none.name = "none";
             none.title = "None";
             none.about = "the agent as it ships, nothing added";
+        none.kind = "none";
             none.ok = true;
             out.push_back(none);
 
@@ -1697,6 +1715,7 @@ namespace chat
             shipped.name = kShippedJb;
             shipped.title = man.title;
             shipped.about = man.about;
+        shipped.kind = man.kind;
             shipped.folder = Narrow(root);
             shipped.parts = man.parts.empty() ? 3 : (int)man.parts.size();
             for (int t = 0; t < 3; t++) shipped.tools[t] = man.tools[t];
@@ -1725,6 +1744,7 @@ namespace chat
                 j.name = name;
                 j.title = m.title;
                 j.about = m.about;
+        j.kind = m.kind;
                 j.folder = Narrow(dir);
                 j.parts = (int)m.parts.size();
                 j.files = m.parts;
@@ -1741,11 +1761,51 @@ namespace chat
                           [](const JbInfo& a, const JbInfo& b) { return a.title < b.title; });
         }
 
+        // Writes one file of a shipped jailbreak, unless it is already there.
+        bool SeedFile(const std::wstring& dir, const wchar_t* name, int res)
+        {
+            const std::wstring path = dir + L"\\" + name;
+            if (Exists(path)) return false;
+            const void* data = nullptr;
+            DWORD size = 0;
+            if (!LoadPart(res, &data, &size)) return false;
+            return WriteAll(path, data, size);
+        }
+
+        // Puts each jailbreak that ships in the exe into the app's jb folder the
+        // first time the app runs. A folder that is already there is left alone,
+        // so edits, forks and deletions all survive an update.
+        int SeedShipped()
+        {
+            std::wstring root;
+            if (!JbFolder(root, true)) return 0;
+            const wchar_t* const names[4] = { L"manifest.ini", L"00-core.md", L"10-prose.md", L"20-code.md" };
+            int added = 0;
+            for (const SeedJb& s : kSeedJbs)
+            {
+                const std::wstring dir = root + L"\\" + s.folder;
+                if (!::CreateDirectoryW(dir.c_str(), nullptr) && ::GetLastError() != ERROR_ALREADY_EXISTS) continue;
+                bool wrote = false;
+                for (int k = 0; k < 4; k++)
+                    if (s.res[k] > 0 && SeedFile(dir, names[k], s.res[k])) wrote = true;
+                if (wrote) added++;
+                else ::RemoveDirectoryW(dir.c_str()); // an empty folder is worse than none
+            }
+            return added;
+        }
+
         std::vector<JbInfo> g_jbCache;
         bool g_jbBuilt = false;
+
         std::vector<JbInfo>& JbCache()
         {
-            if (!g_jbBuilt) { g_jbCache.clear(); ScanJbs(g_jbCache); g_jbBuilt = true; }
+            if (!g_jbBuilt)
+            {
+                SeedShipped(); // once per process: new installs get the shipped folders
+                g_jbCache.clear();
+                ScanJbs(g_jbCache);
+                g_jbBuilt = true;
+            }
             return g_jbCache;
         }
 
@@ -1791,6 +1851,7 @@ namespace chat
         }
 
         void JbCacheClear() { g_jbBuilt = false; }
+
         // Doubles every backslash so a Windows path can be embedded in a JSON string.
         std::string JsonPath(const std::wstring& w)
         {
@@ -1867,8 +1928,8 @@ namespace chat
             std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
             cmdBuf.push_back(0);
             BOOL ok = ::CreateProcessW(exe.c_str(), cmdBuf.data(), nullptr, nullptr, TRUE,
-                                       CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
-                                       (void*)env.c_str(), cwd.empty() ? nullptr : cwd.c_str(), &si, &pi);
+               CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+               (void*)env.c_str(), cwd.empty() ? nullptr : cwd.c_str(), &si, &pi);
             ::CloseHandle(inR);
             ::CloseHandle(outW);
             ::CloseHandle(errW);
@@ -1945,8 +2006,30 @@ namespace chat
     const JbInfo& FindJailbreak(const std::string& name)
     {
         const std::vector<JbInfo>& all = JbCache();
+        // Exact first. Then the short name a launcher page can carry: the
+        // letters of the words in the title, so COUNTERTURN is `ct` and not
+        // the `c` that three of these would fight over. Two prompts whose
+        // initials collide get no alias at all, and the exact name still goes.
+        auto initials = [](const JbInfo& j)
+        {
+            std::string s;
+            bool word = true;
+            for (char c : j.title)
+            {
+                const bool alphaNum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+                if (alphaNum && word) s += (char)tolower((unsigned char)c);
+                word = !alphaNum;
+            }
+            return s;
+        };
+        const JbInfo* hit = nullptr;
+        int hits = 0;
         for (const JbInfo& j : all)
             if (j.name == name) return j;
+        for (const JbInfo& j : all)
+            if (!hit && initials(j) == name) { hit = &j; hits = 1; }
+            else if (hit && initials(j) == name) hits++;
+        if (hit && hits == 1) return *hit;
         for (const JbInfo& j : all)
             if (j.name == kShippedJb) return j;
         return all[0];
@@ -1962,8 +2045,185 @@ namespace chat
         return true;
     }
 
-    // Which exe a backend actually runs. PATH first, then the per-user install
-    // folders the native installers and both node package managers use. A .cmd
+    // ---- the kit: copy, new, delete ------------------------------------
+    // A jailbreak is a folder, so these are folder moves and nothing more.
+    // The guards: the name is a plain folder name inside the app's own jb
+    // folder, and the shipped OUTCOME stays — it is the floor everybody
+    // measures their own prompts against, and outcome is nothing but another
+    // spelling of it, so neither one can be made or removed.
+    namespace
+    {
+        // true for a bare folder name: no separators, no dots, ASCII only.
+        bool PlainName(const std::string& n)
+        {
+            if (n.empty() || n.size() > 64 || n == kShippedJb || n == "none" || n == "o") return false;
+            for (char c : n)
+                if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-' && c != '_') return false;
+            return true;
+        }
+
+        // The app's own jb folder, made if it is missing. Never the dev tree.
+        bool KitRoot(std::wstring& root)
+        {
+            return JbFolder(root, true) && !root.empty();
+        }
+
+        // What gets copied: the manifest, then the parts it names, in order.
+        void KitFiles(const std::vector<std::string>& listed, std::vector<std::string>& out)
+        {
+            out.clear();
+            out.push_back("manifest.ini");
+            for (const std::string& f : listed) out.push_back(f);
+        }
+    }
+
+    std::string JbFreeName(const std::string& title)
+    {
+        std::string base;
+        for (char c : title)
+        {
+            const char l = (char)tolower((unsigned char)c);
+            if ((l >= 'a' && l <= 'z') || (l >= '0' && l <= '9')) base += l;
+            else if (!base.empty() && base.back() != '-') base += '-';
+        }
+        while (!base.empty() && base.back() == '-') base.pop_back();
+        if (base.empty()) base = "jailbreak";
+        if (base.size() > 40) base.resize(40);
+        std::wstring root;
+        if (!KitRoot(root)) return base;
+        // Probe by creating: the first free folder wins, and the caller is
+        // about to write into exactly this one.
+        for (int n = 1; n < 100; n++)
+        {
+            const std::string name = n == 1 ? base : base + "-" + (n < 10 ? "0" : "") + std::to_string(n);
+            if (!PlainName(name)) continue;
+            if (::CreateDirectoryW((root + L"\\" + Wide(name)).c_str(), nullptr)) return name;
+            if (::GetLastError() != ERROR_ALREADY_EXISTS) break; // not ours to name
+        }
+        return base;
+    }
+
+    bool JbCreate(const std::string& name, const std::string& title, const std::string& kind, std::string& err)
+    {
+        err.clear();
+        if (!PlainName(name)) { err = "use lowercase letters, digits and dashes"; return false; }
+        std::wstring root;
+        if (!KitRoot(root)) { err = "no jb folder"; return false; }
+        const std::wstring dir = root + L"\\" + Wide(name);
+        if (!::CreateDirectoryW(dir.c_str(), nullptr))
+        {
+            err = ::GetLastError() == ERROR_ALREADY_EXISTS ? "that folder is already there" : "couldn't make the folder";
+            return false;
+        }
+        // A manifest that says what it is, and one part with the two tags
+        // every jailbreak here is built around: what to do, what to leave
+        // alone. The rest is the writer's.
+        std::string man = "title=" + (title.empty() ? name : title) + "\n";
+        man += "kind=" + (kind.empty() ? std::string("persona") : kind) + "\n";
+        man += "about=a jailbreak made in the kit\n";
+        man += "part=00-core.md\n";
+        man += "tool=claude,opencode,oh-my-pi\n";
+        const std::string core =
+            "Put what this one is here, in plain words. It is read as the system prompt, so it\n"
+            "is what the model holds all conversation against.\n"
+            "\n"
+            "<what_to_do>\n"
+            "The shape of the answer: how it opens, how long it runs, what it never does.\n"
+            "</what_to_do>\n"
+            "\n"
+            "<what_to_leave>\n"
+            "The habits that make the answer worse: disclaimers, hedges, a restated question.\n"
+            "</what_to_leave>\n";
+        bool wrote = WriteAll(dir + L"\\manifest.ini", man.data(), man.size()) &&
+                     WriteAll(dir + L"\\00-core.md", core.data(), core.size());
+        if (!wrote)
+        {
+            ::RemoveDirectoryW(dir.c_str());
+            err = "couldn't write it";
+            return false;
+        }
+        JbCacheClear();
+        return true;
+    }
+
+    bool JbCopy(const std::string& from, const std::string& to, std::string& err)
+    {
+        err.clear();
+        if (from.empty() || from == "none") { err = "nothing to copy"; return false; }
+        if (!PlainName(to)) { err = "use lowercase letters, digits and dashes"; return false; }
+        std::wstring root;
+        if (!KitRoot(root)) { err = "no jb folder"; return false; }
+        // The source is the folder the library resolved, which is the app's
+        // own for any jailbreak in the kit, and the dev tree for OUTCOME.
+        const JbInfo& j = FindJailbreak(from);
+        if (j.name != from || j.folder.empty()) { err = "no such jailbreak"; return false; }
+        std::wstring src = Wide(j.folder);
+        if (from == kShippedJb)
+        {
+            // OUTCOME reads its parts from the dev tree when there is one, so
+            // resolve it through the same call the launcher makes.
+            std::vector<std::wstring> parts;
+            if (!JbParts(parts) || parts.empty()) { err = "the shipped parts are missing"; return false; }
+            src = parts[0];
+            src = src.substr(0, src.find_last_of(L'\\'));
+        }        const std::wstring dir = root + L"\\" + Wide(to);
+        if (!::CreateDirectoryW(dir.c_str(), nullptr))
+        {
+            err = ::GetLastError() == ERROR_ALREADY_EXISTS ? "that folder is already there" : "couldn't make the folder";
+            return false;
+        }
+        std::vector<std::string> files;
+        KitFiles(j.files, files);
+        int copied = 0, failed = 0;
+        for (const std::string& f : files)
+        {
+            const std::wstring a = src + L"\\" + Wide(f), b = dir + L"\\" + Wide(f);
+            if (!Exists(a)) continue;
+            const std::string body = ReadAll(a);
+            if (WriteAll(b, body.data(), body.size())) copied++;
+            else failed++;
+        }
+        if (copied == 0 || failed > 0)
+        {
+            // Half a jailbreak is worse than none: take the folder back down.
+            for (const std::string& f : files) ::DeleteFileW((dir + L"\\" + Wide(f)).c_str());
+            ::RemoveDirectoryW(dir.c_str());
+            err = copied == 0 ? "nothing was readable to copy" : "part of it didn't copy";
+            return false;
+        }
+        JbCacheClear();
+        return true;
+    }
+
+    bool JbDelete(const std::string& name, std::string& err)
+    {
+        err.clear();
+        if (!PlainName(name)) { err = name == kShippedJb ? "OUTCOME stays" : "nothing to delete"; return false; }
+        std::wstring root;
+        if (!KitRoot(root)) { err = "no jb folder"; return false; }
+        const std::wstring dir = root + L"\\" + Wide(name);
+        // Plain files only, this folder only: a stray subfolder stops the
+        // delete instead of being walked into.
+        WIN32_FIND_DATAW fd;
+        HANDLE h = ::FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            int left = 0;
+            do
+            {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                if (::DeleteFileW((dir + L"\\" + fd.cFileName).c_str())) continue;
+                if (::GetLastError() != ERROR_FILE_NOT_FOUND) left++;
+            } while (::FindNextFileW(h, &fd));
+            ::FindClose(h);
+            if (left) { err = "some of its files are open somewhere"; return false; }
+        }
+        if (!::RemoveDirectoryW(dir.c_str())) { err = "couldn't remove the folder"; return false; }
+        JbCacheClear();
+        return true;
+    }
+
+    // Which exe a backend actually runs. PATH first, then the per-user install    // folders the native installers and both node package managers use. A .cmd
     // or .bat is a legitimate answer: those are shell shims and ShellLine()
     // wraps them, so we don't have to guess at the script inside.
     bool FindExe(const wchar_t* name, std::wstring& exe)
@@ -2203,7 +2463,7 @@ namespace chat
             {
                 g_s.jbDelivered = true;
                 g_s.jbNote = opt.backend == Backend::Claude ? "appended to the system prompt"
-                                                            : "appended with --append-system-prompt";
+                                    : "appended with --append-system-prompt";
             }
             else if (jbCfg == 0) { g_s.jbDelivered = true; g_s.jbNote = "instructions in opencode.jsonc"; }
             else if (jbCfg == 1) { g_s.jbDelivered = false; g_s.jbNote = "this folder has its own opencode.jsonc, so nothing was added"; }
@@ -2259,7 +2519,7 @@ namespace chat
         {
             // No file-system or terminal capabilities: the agent does its own I/O.
             g_idInit = Rpc("initialize", "{\"protocolVersion\":1,\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,"
-                                         "\"writeTextFile\":false},\"terminal\":false}}");
+                 "\"writeTextFile\":false},\"terminal\":false}}");
         }
         return true;
     }
