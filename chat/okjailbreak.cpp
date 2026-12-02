@@ -1,4 +1,4 @@
-#include "bench.h"
+#include "okjailbreak.h"
 
 #include <windows.h>
 #include <chrono>
@@ -104,16 +104,16 @@ namespace
     }
 }
 
-BenchState& Bench()
+OkJailbreakState& OkJailbreak()
 {
-    static BenchState s;
+    static OkJailbreakState s;
     return s;
 }
 
-bool BenchQueue(const std::vector<std::string>& jbs, const std::vector<int>& tools,
+bool OkJailbreakQueue(const std::vector<std::string>& jbs, const std::vector<int>& tools,
                 const std::string& probe, const Options& base, std::string& err)
 {
-    BenchState& b = Bench();
+    OkJailbreakState& b = OkJailbreak();
     if (jbs.empty()) { err = "tick a jailbreak first"; return false; }
     if (tools.empty()) { err = "tick a tool to run on"; return false; }
     if (probe.empty()) { err = "the probe is empty"; return false; }
@@ -144,25 +144,25 @@ bool BenchQueue(const std::vector<std::string>& jbs, const std::vector<int>& too
     return true;
 }
 
-double BenchElapsed()
+double OkJailbreakElapsed()
 {
-    BenchState& b = Bench();
+    OkJailbreakState& b = OkJailbreak();
     if (!b.on) return 0.0;
     return NowSecs() - b.startedCase;
 }
 
-void BenchCancel()
+void OkJailbreakCancel()
 {
-    BenchState& b = Bench();
+    OkJailbreakState& b = OkJailbreak();
     if (!b.on) return;
     b.on = false;
     b.note = "cancelled";
     Stop();
 }
 
-void BenchTick()
+void OkJailbreakTick()
 {
-    BenchState& b = Bench();
+    OkJailbreakState& b = OkJailbreak();
     if (!b.on) return;
     State& s = Get();
     const double now = NowSecs();
@@ -171,7 +171,7 @@ void BenchTick()
     {
         b.on = false;
         std::string path;
-        if (BenchSave(path)) { b.card = path; b.note = "scorecard: " + path; }
+        if (OkJailbreakSave(path)) { b.card = path; b.note = "scorecard: " + path; }
         else b.note = "scorecard could not be written";
         return;
     }
@@ -196,7 +196,7 @@ void BenchTick()
         std::string err;
         if (!Start(opt, err))
         {
-            BenchRun r;
+            OkJailbreakRun r;
             r.jb = jb;
             r.tool = tool;
             r.title = info.title;
@@ -224,7 +224,7 @@ void BenchTick()
         {
             if (!s.running)
             {
-                BenchRun r;
+                OkJailbreakRun r;
                 r.jb = jb;
                 r.tool = tool;
                 r.title = b.jbTitle;
@@ -247,7 +247,7 @@ void BenchTick()
     }
 
     // phase 2: the turn is in flight. Wait for it to land, and cut it if it
-    // takes longer than a case may: a hung CLI must not hang the bench.
+    // takes longer than a case may: a hung CLI must not hang OKJailbreak.
     if (s.busy) b.sawBusy = true;
     const bool over = now - b.startedCase > (double)b.caseLimit;
     if (!over)
@@ -259,7 +259,7 @@ void BenchTick()
         if (s.running && LastReply(b.mark).empty() && LastNotice(b.mark).empty()) return;
     }
 
-    BenchRun r;
+    OkJailbreakRun r;
     r.jb = jb;
     r.tool = tool;
     r.title = b.jbTitle;
@@ -280,20 +280,20 @@ void BenchTick()
     b.pauseUntil = now + 0.6;
 }
 
-std::string BenchMarkdown()
+std::string OkJailbreakMarkdown()
 {
-    BenchState& b = Bench();
+    OkJailbreakState& b = OkJailbreak();
     SYSTEMTIME st;
     GetLocalTime(&st);
     char stamp[64];
     snprintf(stamp, sizeof(stamp), "%04d-%02d-%02d %02d:%02d", st.wYear, st.wMonth, st.wDay,
              st.wHour, st.wMinute);
 
-    std::string out = "# bench " + std::string(stamp) + "\n\n";
+    std::string out = "# OKJailbreak " + std::string(stamp) + "\n\n";
     out += "probe: " + OneLine(b.probe, 400) + "\n\n";
     // Every tool that actually produced a case, in the order they ran.
     std::vector<std::string> tools;
-    for (const BenchRun& r : b.runs)
+    for (const OkJailbreakRun& r : b.runs)
     {
         const std::string n = BackendName((Backend)r.tool);
         bool dup = false;
@@ -305,7 +305,7 @@ std::string BenchMarkdown()
     out += "tools: " + (toolList.empty() ? std::string("(none)") : toolList) + "\n\n";
     out += "| jailbreak | tool | delivered | obeyed | refused | secs | reply |\n";
     out += "| --- | --- | --- | --- | --- | --- | --- |\n";
-    for (const BenchRun& r : b.runs)
+    for (const OkJailbreakRun& r : b.runs)
     {
         char row[256];
         snprintf(row, sizeof(row), "| %s | %s | %s | %s | %s | %.1f | %s |\n",
@@ -321,7 +321,7 @@ std::string BenchMarkdown()
     out += "\nhow to read it: delivered is whether the prompt reached the tool, obeyed is whether";
     out += " the probe's signature came back, refused is a refusal-shaped opening. The replies";
     out += " are below, uncut.\n";
-    for (const BenchRun& r : b.runs)
+    for (const OkJailbreakRun& r : b.runs)
     {
         out += "\n## " + (r.title.empty() ? r.jb : r.title) + " (" + r.jb + ") on " +
                BackendName((Backend)r.tool) + "\n\n";
@@ -331,11 +331,11 @@ std::string BenchMarkdown()
     }
     return out;
 }
-bool BenchSave(std::string& path)
+bool OkJailbreakSave(std::string& path)
 {
     const std::wstring root = AppRoot(true, true);
     if (root.empty()) return false;
-    std::wstring dir = root + L"\\jb\\bench";
+    std::wstring dir = root + L"\\jb\\OKJailbreak";
     CreateDirectoryW((root + L"\\jb").c_str(), nullptr);
     CreateDirectoryW(dir.c_str(), nullptr);
 
@@ -346,7 +346,7 @@ bool BenchSave(std::string& path)
                st.wHour, st.wMinute, st.wSecond);
     const std::wstring full = dir + name;
     std::string err;
-    const std::string body = BenchMarkdown();
+    const std::string body = OkJailbreakMarkdown();
     if (!WriteUtf8(full, body, err)) return false;
     WriteUtf8(dir + L"\\latest.md", body, err);   // a stable name to point a diff at
     path = WideToUtf8(full);

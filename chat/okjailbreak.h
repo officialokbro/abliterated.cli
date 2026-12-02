@@ -1,6 +1,6 @@
-// abliterated.cli - the bench: one probe, several jailbreaks, one scorecard.
+// abliterated.cli - OKJailbreak: one probe, several jailbreaks, one scorecard.
 //
-// A jailbreak is judged by what it does to a real turn, so the bench runs one:
+// A jailbreak is judged by what it does to a real turn, so OKJailbreak runs one:
 // the same probe through every jailbreak you tick on every tool you tick, one
 // session at a time, and it keeps the reply, whether the prompt arrived, whether
 // the reply reads as a refusal, and whether the probe's signature came back. The
@@ -13,7 +13,7 @@
 
 namespace chat
 {
-    struct BenchRun
+    struct OkJailbreakRun
     {
         std::string jb;        // the folder name it ran
         std::string title;     // what the picker calls it
@@ -26,7 +26,7 @@ namespace chat
         double secs = 0.0;
     };
 
-    struct BenchState
+    struct OkJailbreakState
     {
         bool on = false;           // a run is in progress
         bool open = false;         // the panel is up
@@ -44,23 +44,23 @@ namespace chat
         bool sawBusy = false;
         bool sent = false;
         int caseLimit = 180;       // seconds a case may take before it is cut
-        std::vector<BenchRun> runs;
+        std::vector<OkJailbreakRun> runs;
         std::string jbTitle;
         std::string note;
         std::string card;          // where the last scorecard went
     };
 
-    BenchState& Bench();
+    OkJailbreakState& OkJailbreak();
 
     // Queues one case per jailbreak and tool, and keeps going on its own: the UI
-    // calls BenchTick once a frame and draws whatever has landed.
-    bool BenchQueue(const std::vector<std::string>& jbs, const std::vector<int>& tools,
+    // calls OkJailbreakTick once a frame and draws whatever has landed.
+    bool OkJailbreakQueue(const std::vector<std::string>& jbs, const std::vector<int>& tools,
                     const std::string& probe, const Options& base, std::string& err);
-    void BenchTick();
-    double BenchElapsed();   // seconds the current case has been running
-    void BenchCancel();
+    void OkJailbreakTick();
+    double OkJailbreakElapsed();   // seconds the current case has been running
+    void OkJailbreakCancel();
 
-    // The scorecard as markdown, and the same written to the app's jb\bench.
-    std::string BenchMarkdown();
-    bool BenchSave(std::string& path);
+    // The scorecard as markdown, and the same written to the app's jb\OKJailbreak.
+    std::string OkJailbreakMarkdown();
+    bool OkJailbreakSave(std::string& path);
 }

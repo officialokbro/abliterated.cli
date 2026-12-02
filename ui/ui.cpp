@@ -20,7 +20,7 @@
 #include "velo.h"
 #include "ui.h"
 #include "../chat/session.h"
-#include "../chat/bench.h"
+#include "../chat/okjailbreak.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -137,8 +137,8 @@ namespace
     bool JbEditOpen(const std::string& name);   // defined with the editor, below the picker
     std::vector<char> g_jbText;        // the InputText buffer for the selected part
 
-    // The bench: one probe through the jailbreaks you tick, scored as it goes.
-    struct BenchUi
+    // OKJailbreak: one probe through the jailbreaks you tick, scored as it goes.
+    struct OkJailbreakUi
     {
         bool  open = false;
         float t = 0.0f;
@@ -149,8 +149,8 @@ namespace
         std::string note;
         bool  noteBad = false;
     };
-    BenchUi g_ben;
-    void BenchOpen();
+    OkJailbreakUi g_ben;
+    void OkJailbreakOpen();
     bool  g_wantSnapshot = false;
     float g_prompt = 0.0f;
     ImTextureID g_blur = 0;
@@ -4829,8 +4829,8 @@ std::string g_resumeNext;
         const bool edit = WipeButton("##jbedit", e0, e1, "edit", e, false, Glyph::None, false, 12.5f, canEdit) && live;
         if (edit) { JbEditOpen(pick.name); return; }
         ImVec2 n0(mn.x + 220.0f, mx.y - 46.0f), n1(mn.x + 298.0f, mx.y - 16.0f);
-        const bool benchHit = WipeButton("##jbjbench", n0, n1, "bench", e, false, Glyph::None, false, 12.5f) && live;
-        if (benchHit) { BenchOpen(); return; }
+        const bool okJbHit = WipeButton("##jbjok", n0, n1, "OKJailbreak", e, false, Glyph::None, false, 12.5f) && live;
+        if (okJbHit) { OkJailbreakOpen(); return; }
         const bool close = WipeButton("##jbclose", c0, c1, "close", e, false, Glyph::None, false, 12.5f) && live;
 
         bool outside = false;
@@ -5096,7 +5096,7 @@ std::string g_resumeNext;
         ImGui::PopStyleVar();
     }
 
-    // ---- the bench --------------------------------------------------------
+    // ---- OKJailbreak --------------------------------------------------------
     // One probe, one jailbreak at a time, scored as each turn lands. The point
     // is comparison: the same words through two prompts, on the same tool, in
     // the same folder, written down so the next edit can be judged against it.
@@ -5113,7 +5113,7 @@ std::string g_resumeNext;
         return hit;
     }
 
-    void BenchOpen()
+    void OkJailbreakOpen()
     {
         chat::JailbreaksRefresh();
         const auto& jbs = chat::Jailbreaks();
@@ -5130,12 +5130,12 @@ std::string g_resumeNext;
         g_jbOpen = false;
     }
 
-    void BenchView(ImDrawList* dl, ImVec2 o, float W, float H)
+    void OkJailbreakView(ImDrawList* dl, ImVec2 o, float W, float H)
     {
         const Theme& t = theme();
         const float a = Clamp01(g_ben.t * 1.6f);
         if (a <= 0.001f) return;
-        chat::BenchState& bs = chat::Bench();
+        chat::OkJailbreakState& bs = chat::OkJailbreak();
 
         const float left = 22.0f;
         const float top = kBarH + 20.0f;
@@ -5150,7 +5150,7 @@ std::string g_resumeNext;
         {
             char live2[160];
             snprintf(live2, sizeof(live2), "running %d of %d: %s  %.0fs", bs.idx + 1,
-                     (int)bs.queue.size(), bs.jbTitle.c_str(), chat::BenchElapsed());
+                     (int)bs.queue.size(), bs.jbTitle.c_str(), chat::OkJailbreakElapsed());
             note = live2;
         }
         Text(dl, g_body, 12.0f, ImVec2(o.x + left + 60.0f, o.y + top + 1.0f),
@@ -5174,7 +5174,7 @@ std::string g_resumeNext;
         const bool live = g_ben.open && g_ben.t > 0.75f;
         const ImVec2 b0(o.x + W - 22.0f - 88.0f, py + 13.0f), b1(o.x + W - 22.0f, py + 41.0f);
         const char* runLabel = bs.on ? "stop" : "run";
-        const bool runHit = WipeButton("##benchrun", b0, b1, runLabel, a, true, Glyph::None, false,
+        const bool runHit = WipeButton("##okjbrun", b0, b1, runLabel, a, true, Glyph::None, false,
                                        13.0f, live) && live;
 
                 // the tools a run covers: one case per jailbreak and tool
@@ -5200,7 +5200,7 @@ std::string g_resumeNext;
         const float ly = py + 96.0f;
         Caps(dl, ImVec2(o.x + left, ly), "JAILBREAKS", a);
         ImGui::SetCursorScreenPos(ImVec2(o.x + left, ly + 18.0f));
-        ImGui::BeginChild("##benchlist", ImVec2(listW, footY - 12.0f - (ly + 18.0f)),
+        ImGui::BeginChild("##okjblist", ImVec2(listW, footY - 12.0f - (ly + 18.0f)),
                           ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
         {
             const auto& jbs = chat::Jailbreaks();
@@ -5245,11 +5245,11 @@ ImGui::SetCursorScreenPos(ImVec2(hx, hy + 20.0f));
         const float tableH = VMin(26.0f * (float)VMax(1, (int)bs.runs.size() + 1) + 6.0f,
                                   VMax(52.0f, footY - 150.0f - (hy + 20.0f)));
         const float detailY = hy + 20.0f + tableH + 8.0f;
-        ImGui::BeginChild("##benchtab", ImVec2(rw, tableH), ImGuiChildFlags_None, 0);
+        ImGui::BeginChild("##okjbtab", ImVec2(rw, tableH), ImGuiChildFlags_None, 0);
         {
             for (size_t i = 0; i < bs.runs.size(); i++)
             {
-                const chat::BenchRun& r = bs.runs[i];
+                const chat::OkJailbreakRun& r = bs.runs[i];
                 ImVec2 r0 = ImGui::GetCursorScreenPos();
                 ImGui::PushID((int)i);
                 ImGui::InvisibleButton("##run", ImVec2(rw - 4.0f, 24.0f));
@@ -5288,11 +5288,11 @@ snprintf(secs, sizeof(secs), "%.1f", r.secs);
         ImGui::SetCursorScreenPos(ImVec2(hx, detailY + 8.0f));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::ColorConvertU32ToFloat4(Fade(t.Element, a)));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
-        ImGui::BeginChild("##benchreply", ImVec2(rw, footY - 12.0f - (detailY + 8.0f)),
+        ImGui::BeginChild("##okjbreply", ImVec2(rw, footY - 12.0f - (detailY + 8.0f)),
                           ImGuiChildFlags_Borders);
         if (g_ben.sel >= 0 && g_ben.sel < (int)bs.runs.size())
         {
-            const chat::BenchRun& r = bs.runs[(size_t)g_ben.sel];
+            const chat::OkJailbreakRun& r = bs.runs[(size_t)g_ben.sel];
             const std::string& body = r.reply.empty() ? r.error : r.reply;
             ImGui::PushFont(g_mono, 12.0f);
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + rw - 40.0f);
@@ -5306,12 +5306,12 @@ snprintf(secs, sizeof(secs), "%.1f", r.secs);
 
         // footer
         ImGui::SetCursorScreenPos(ImVec2(o.x + W - 22.0f - 84.0f, footY + 10.0f));
-        const bool close = WipeButton("##benchclose", ImVec2(o.x + W - 22.0f - 84.0f, footY + 10.0f),
+        const bool close = WipeButton("##okjbclose", ImVec2(o.x + W - 22.0f - 84.0f, footY + 10.0f),
                                       ImVec2(o.x + W - 22.0f, footY + 40.0f), "close", a, false,
                                       Glyph::None, false, 13.0f, live) && live;
         if (runHit)
         {
-            if (bs.on) chat::BenchCancel();
+            if (bs.on) chat::OkJailbreakCancel();
             else
             {
                 std::vector<std::string> pick;
@@ -5349,7 +5349,7 @@ snprintf(secs, sizeof(secs), "%.1f", r.secs);
                         if (g_ben.toolOn[i]) tools.push_back((int)ToolBackend(i));
                     std::string err;
                     bs.tool = (int)opt.backend; // the label, not the app's tool index
-                    if (!chat::BenchQueue(pick, tools, g_ben.probe, opt, err))
+                    if (!chat::OkJailbreakQueue(pick, tools, g_ben.probe, opt, err))
                     {
                         g_ben.note = err;
                         g_ben.noteBad = true;
@@ -5360,7 +5360,7 @@ snprintf(secs, sizeof(secs), "%.1f", r.secs);
         }
         if (close)
         {
-            if (bs.on) { chat::BenchCancel(); bs.note = "cancelled"; }
+            if (bs.on) { chat::OkJailbreakCancel(); bs.note = "cancelled"; }
             g_ben.open = false;
         }
         if (live && ImGui::IsKeyPressed(ImGuiKey_Escape) && !bs.on) { g_escTaken = true; g_ben.open = false; }
@@ -5470,14 +5470,14 @@ void ui::Draw()
         else if (g_jbe.t > et) g_jbe.t = VMax(et, g_jbe.t - Dt() / 0.25f);
     }
 
-    // The bench grows like the editor: same size, same reason.
+    // OKJailbreak grows like the editor: same size, same reason.
     {
         const float et = g_ben.open ? 1.0f : 0.0f;
         if (!theme().Animations) g_ben.t = et;
         else if (g_ben.t < et) g_ben.t = VMin(et, g_ben.t + Dt() / 0.3f);
         else if (g_ben.t > et) g_ben.t = VMax(et, g_ben.t - Dt() / 0.25f);
     }
-    chat::BenchTick();
+    chat::OkJailbreakTick();
 
     // Window growth: ~0.55s each way.
     float target = g_chatMode ? 1.0f : 0.0f;
@@ -5524,7 +5524,7 @@ void ui::Draw()
         else if (g_ben.open)
         {
             g_viewAlpha = 1.0f;
-            BenchView(dl, o, W, H);
+            OkJailbreakView(dl, o, W, H);
         }
         else if (la > 0.001f)
         {
@@ -5581,10 +5581,10 @@ void ui::Draw()
         StartChat();
     // Tab switching never touches the draft, so it works while typing too.
     // Ctrl+J lists the jailbreaks from the launcher.
-    // Ctrl+B benches the jailbreaks against one probe.
+    // Ctrl+B opens OKJailbreak against one probe.
     if (!g_chatMode && !g_promptOpen && !g_jbOpen && !g_jbe.open && !g_ben.open && io.KeyCtrl &&
         ImGui::IsKeyPressed(ImGuiKey_B, false))
-        BenchOpen();
+        OkJailbreakOpen();
 
     // Ctrl+E edits the jailbreak this page would launch with.
     if (!g_chatMode && !g_promptOpen && !g_jbOpen && !g_jbe.open && io.KeyCtrl &&
