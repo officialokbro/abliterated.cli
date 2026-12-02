@@ -52,7 +52,7 @@ the kit that ships with the app, written once into `%LOCALAPPDATA%\abliterated.c
 
 `outcome` stays: it cannot be deleted or made, and `o` is another spelling of it.
 
-the list is a kit, not a picker. click a row to launch with it; hover one and `copy` forks it into a new folder with its own title, `delete` asks once and then removes that folder, `new` makes an empty one and drops you in the editor, and `folder` opens `jb` in explorer. rows sit under their kind and the kind folds; typing anywhere lands in the search, `esc` clears it and `esc` again closes. the editor opens straight from a row and closes back into the kit.
+the list is a kit, not a picker. click a row to use it for this page; hover one and `copy` forks it into a new folder with its own title, `delete` asks once and then removes that folder, `new` makes an empty one and drops you in the editor, and `folder` opens `jb` in explorer. rows sit under their kind and the kind folds; typing anywhere lands in the search, `esc` clears it and `esc` again closes. the editor opens straight from a row and closes back into the kit.
 
 `ctrl+e`, or `edit` in the list, opens it in the app: the parts down the left, the one you picked open for typing on the right, `ctrl+s` to save. saving writes the part file and nothing else — the next launch assembles the prompt from those files, so an edit costs a launch, not a rebuild. edits survive updates because extraction is versioned: each part's first line is a marker (`<!-- jb:core v4 -->`) and an on-disk copy is only replaced when the shipped marker moves on, with the replaced copy kept as `<part>.md.bak`. dev builds with `assets/jb/` beside the exe use that copy directly, no extraction.
 
