@@ -154,6 +154,12 @@ powershell -ExecutionPolicy Bypass -File tools/package.ps1
 
 `dist/` is ignored.
 
+`tools/install.ps1` puts that build on the machine for the current user: it copies the newest `dist/abliterated-*` folder into `%LOCALAPPDATA%\Programs\abliterated.cli` and writes a desktop and a start menu shortcut, both called `OKJailbreak` and wearing the exe's icon. no admin, nothing outside the profile. it stops a running copy first, so re-running it is also the update path.
+
+```
+powershell -ExecutionPolicy Bypass -File tools/install.ps1
+```
+
 ## run
 
 `abliterated.exe`. pick a folder, pick a tool, pick a model, hit the star. the window opens where you left it, and the chat keeps its size.
