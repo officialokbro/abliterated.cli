@@ -54,7 +54,7 @@ namespace
     // ---- links shown in the launch prompt — point these at your own
     const char* kRepoUrl    = "https://github.com/braindeadpaster/abliterated.cli";
     const char* kProfileUrl = "https://github.com/braindeadpaster";
-    const char* kVersion    = "v1.3";
+    const char* kVersion    = "v1.4";
 
     // OpenCode's models come from `opencode models`, run on a worker thread the
     // first time the UI draws. The fetch state is heap-held and shared with the
@@ -304,6 +304,25 @@ std::string g_resumeNext;
         dl->AddText(f, size, ImVec2(floorf(p.x + 0.5f), floorf(p.y + 0.5f)), col, s, e);
     }
 
+
+    // A soft drop shadow: a handful of expanding rects at falling alpha, drawn
+    // from the outside in. Cheaper than a real blur and close enough at this
+    // size. `lift` is how far it falls, `alpha` is the darkness at the edge.
+    void SoftShadow(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float lift, int alpha, float rounding = 0.0f)
+    {
+        if (alpha <= 0) return;
+        const int steps = 7;
+        for (int i = steps; i >= 1; i--)
+        {
+            float k = (float)i / (float)steps;
+            float spread = 14.0f * k * k;
+            int a = (int)(alpha * (1.0f - k) * (1.0f - k));
+            if (a <= 0) continue;
+            dl->AddRectFilled(ImVec2(mn.x - spread, mn.y + spread * 0.35f),
+            ImVec2(mx.x + spread, mx.y + lift + spread),
+            IM_COL32(0, 0, 0, a), rounding);
+        }
+    }
     // Wrapped text; returns the height it took.
     float Wrapped(ImDrawList* dl, ImFont* f, float size, ImVec2 p, float wrapW, ImU32 col, const char* s, const char* e = nullptr)
     {
@@ -973,6 +992,24 @@ std::string g_resumeNext;
             if (sel > 0.01f)
                 dl->AddRectFilled(ImVec2(rmn.x + 3.0f + in, rmn.y + 3.0f + in),
                                   ImVec2(rmx.x - 3.0f - in, rmx.y - 3.0f - in), Fade(t.Accent, a * sel));
+            // The chosen card catches a slow sheen every few seconds. At rest the
+            // launcher has no other motion, and a screen waiting on you should
+            // still look awake.
+            if (sel > 0.05f && t.Animations)
+            {
+                float ph = fmodf((float)ImGui::GetTime() + 2.1f, 7.5f) / 1.15f;
+                if (ph < 1.0f)
+                {
+                    float sw = 90.0f;
+                    float sx = mn.x - sw + (mx.x - mn.x + sw * 2.0f) * EaseF(Ease::InOutCubic, ph);
+                    ImU32 sh0 = IM_COL32(255, 255, 255, 0);
+                    ImU32 sh1 = Fade(IM_COL32(255, 255, 255, 13), a * sel);
+                    dl->PushClipRect(mn, mx, true);
+                    dl->AddRectFilledMultiColor(ImVec2(sx - sw, mn.y), ImVec2(sx, mx.y), sh0, sh1, sh1, sh0);
+                    dl->AddRectFilledMultiColor(ImVec2(sx, mn.y), ImVec2(sx + sw, mx.y), sh1, sh0, sh0, sh1);
+                    dl->PopClipRect();
+                }
+            }
         }
 
         dl->AddRect(ImVec2(selX, y), ImVec2(selX + cw, y + kCardH), Fade(t.Accent, selA));
@@ -2069,9 +2106,13 @@ std::string g_resumeNext;
         chat::State& st = chat::Get();
 
         ImGui::SetCursorScreenPos(mn);
+        // The scrollbar is a hint, not furniture: it rests faint and comes up
+        // to full strength while the list is under the pointer.
+        float sbHot = Anim(ImGui::GetID("##sbfade"), ImGui::IsMouseHoveringRect(mn, mx) ? 1.0f : 0.0f, 9.0f);
+        float sbA = 0.22f + 0.78f * sbHot;
         ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImGui::ColorConvertU32ToFloat4(t.Border));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImGui::ColorConvertU32ToFloat4(Lighten(t.Border, 0.2f)));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImGui::ColorConvertU32ToFloat4(WithAlpha(t.Border, sbA)));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImGui::ColorConvertU32ToFloat4(WithAlpha(Lighten(t.Border, 0.2f), VMax(sbA, 0.75f))));
         ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImGui::ColorConvertU32ToFloat4(t.TextInactive));
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.0f);
@@ -2440,6 +2481,20 @@ std::string g_resumeNext;
             dl->AddLine(ImVec2(ccx - 4.0f, ccy - 2.4f), ImVec2(ccx, ccy + 2.0f), fg, 1.3f);
             dl->AddLine(ImVec2(ccx, ccy + 2.0f), ImVec2(ccx + 4.0f, ccy - 2.4f), fg, 1.3f);
             Text(dl, g_body, 12.5f, ImVec2(ccx + 11.0f, pillMn.y + 6.0f), fg, "latest");
+        }
+
+        // Rows dissolve under the header instead of guillotining at the clip
+        // line. Paint only, so hit testing is untouched. At the very top there
+        // is nothing above to hide, so the fade waits until the list scrolls.
+        float topFade = Clamp01((float)ImGui::GetScrollY() / 20.0f);
+        if (topFade > 0.01f)
+        {
+            ImVec2 wp0 = ImGui::GetWindowPos();
+            float ww = ImGui::GetWindowSize().x;
+            ImU32 solid = Fade(t.Content, topFade), clear = Fade(t.Content, 0.0f);
+            dl->PushClipRect(wp0, ImVec2(wp0.x + ww, wp0.y + 28.0f), true);
+            dl->AddRectFilledMultiColor(wp0, ImVec2(wp0.x + ww, wp0.y + 28.0f), solid, solid, clear, clear);
+            dl->PopClipRect();
         }
 
         // ============================================================ find bar
@@ -3115,6 +3170,9 @@ std::string g_resumeNext;
         bool wasActive = ImGui::GetStateStorage()->GetBool(ImGui::GetID("##composeactive"));
         float focus = Anim(ImGui::GetID("##composefocus"), wasActive ? 1.0f : 0.0f, 14.0f);
 
+        // The card floats over the transcript, so it casts: a few pixels of
+        // shadow keep it from reading as a hole cut in the page.
+        SoftShadow(dl, bmn, bmx, 12.0f, (int)(80.0f * a));
         // Frame first: the input draws its own text on top (a stock ImGui widget).
         dl->AddRectFilled(bmn, bmx, Fade(t.Element, a));
         dl->AddRect(bmn, bmx, Fade(LerpCol(Lighten(t.Border, 0.1f), t.Accent, focus * 0.8f), a));
@@ -4179,9 +4237,14 @@ std::string g_resumeNext;
         {
             // Context use: a thin meter and its percentage.
             float frac = Clamp01((float)((double)st.ctxUsed / (double)st.ctxSize));
+            // The fill travels rather than jumping: context grows in chunks, and a
+            // bar that snaps between frames reads as a flicker. Amber comes before
+            // red, so the warning arrives before the wall does.
+            float fill = Anim(ImGui::GetID("##ctxfill"), frac, 6.0f);
             const float mw = 72.0f;
             dl->AddRectFilled(ImVec2(rx - mw, cy - 2.0f), ImVec2(rx, cy + 2.0f), Fade(t.Border, a));
-            dl->AddRectFilled(ImVec2(rx - mw, cy - 2.0f), ImVec2(rx - mw + mw * frac, cy + 2.0f), Fade(frac > 0.85f ? t.Risky : t.Text, a));
+            dl->AddRectFilled(ImVec2(rx - mw, cy - 2.0f), ImVec2(rx - mw + mw * fill, cy + 2.0f),
+            Fade(LerpCol(t.Text, t.Risky, Clamp01((fill - 0.62f) / 0.33f)), a));
             rx -= mw + 8.0f;
             char pct[24];
             snprintf(pct, sizeof(pct), "ctx %d%%", (int)(frac * 100.0f + 0.5f));
@@ -4197,14 +4260,33 @@ std::string g_resumeNext;
             rx -= pw + 20.0f;
         }
 
-        // Left: title, then "<agent>  ·  <model>" under it.
+        // Left: title, then "<agent> · <model>" under it.
         std::string title = chat::SessionTitle();
         if (title.empty()) title = "New chat";
+        // Switching sessions swaps the title with a short cross-fade: the
+        // page changes under the text, so the text should not just blink.
+        static std::string titleWas, titleOld;
+        static float titleSwap = 1.0f;
+        if (title != titleWas)
+        {
+            titleOld = titleWas;
+            titleWas = title;
+            titleSwap = 0.0f;
+        }
+        titleSwap = Approach(titleSwap, 1.0f, 13.0f, Dt());
+        float tsw = EaseF(Ease::OutCubic, titleSwap);
         float lx = mn.x + kPad, maxW = rx - lx - 10.0f;
         if (maxW > 40.0f)
         {
+            if (tsw < 0.999f && !titleOld.empty())
+            {
+                std::string prev = Ellipsize(g_semi, 15.0f, titleOld, maxW);
+                Text(dl, g_semi, 15.0f, ImVec2(lx, cy - 18.0f - 5.0f * tsw),
+                Fade(t.Text, a * (1.0f - tsw)), prev.c_str());
+            }
             std::string shown = Ellipsize(g_semi, 15.0f, title, maxW);
-            Text(dl, g_semi, 15.0f, ImVec2(lx, cy - 18.0f), Fade(t.Text, a), shown.c_str());
+            Text(dl, g_semi, 15.0f, ImVec2(lx, cy - 18.0f + 5.0f * (1.0f - tsw)),
+            Fade(t.Text, a * tsw), shown.c_str());
             std::string model = st.modelValue;
             for (const auto& c : st.models) if (c.value == st.modelValue) model = c.name;
             std::string jb = st.jbOn ? st.jbTitle : std::string("off");
@@ -4216,6 +4298,36 @@ std::string g_resumeNext;
             // looks identical to one running with it.
             const bool jbMiss = st.jbOn && !st.jbDelivered;
             Text(dl, g_mono, 11.0f, ImVec2(lx, cy + 3.0f), Fade(jbMiss ? t.Risky : t.TextInactive, a), sub.c_str());
+        }
+
+        // The turn ending is worth a mark of its own: a green edge that fades
+        // out, so a finish is visible without reading the state word.
+        static bool wasBusy = false;
+        static float doneFlash = 0.0f;
+        if (st.busy) wasBusy = true;
+        else if (wasBusy) { wasBusy = false; doneFlash = 1.0f; }
+        doneFlash = VMax(0.0f, doneFlash - Dt() * 1.5f);
+        if (doneFlash > 0.01f)
+            dl->AddRectFilled(ImVec2(mn.x, mn.y + kHeaderH - 1.0f), ImVec2(mn.x + w, mn.y + kHeaderH),
+            Fade(t.Positive, 0.8f * doneFlash));
+
+        // A turn in flight keeps a light moving along the header edge: the
+        // state word already says working, and this is the part you catch
+        // from the corner of your eye without reading anything.
+        float act = Anim(ImGui::GetID("##headeract"), (st.busy || needsYou) ? 1.0f : 0.0f, 7.0f);
+        if (act > 0.01f)
+        {
+            const float seg = 120.0f, mid = seg * 0.5f;
+            const float span = w + seg * 2.0f;
+            const float ph = fmodf((float)ImGui::GetTime() * 0.42f, 1.0f);
+            const float x = mn.x - seg + span * EaseF(Ease::InOutCubic, ph);
+            const float y0 = mn.y + kHeaderH - 2.0f;
+            ImU32 hot = needsYou ? t.Risky : t.Accent;
+            ImU32 c0 = Fade(hot, 0.0f), c1 = Fade(hot, 0.8f * act);
+            dl->PushClipRect(ImVec2(mn.x, y0), ImVec2(mn.x + w, mn.y + kHeaderH), true);
+            dl->AddRectFilledMultiColor(ImVec2(x, y0), ImVec2(x + mid, y0 + 2.0f), c0, c1, c1, c0);
+            dl->AddRectFilledMultiColor(ImVec2(x + mid, y0), ImVec2(x + seg, y0 + 2.0f), c1, c0, c0, c1);
+            dl->PopClipRect();
         }
     }
 
@@ -4457,6 +4569,9 @@ std::string g_resumeNext;
                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                      ImGuiWindowFlags_NoFocusOnAppearing);
         ImDrawList* dl = ImGui::GetWindowDrawList();
+        // Floating over the transcript: a shadow and a hairline lighter than
+        // any panel edge, so it reads as a sheet laid on top of the page.
+        SoftShadow(dl, ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), 16.0f, (int)(140.0f * a));
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), Fade(t.Section, a));
         dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + w, y0 + h), Fade(Lighten(t.Border, 0.2f), a));
         dl->AddLine(ImVec2(x0 + 1.0f, y0 + inH), ImVec2(x0 + w - 1.0f, y0 + inH), Fade(t.Border, a));
@@ -4574,8 +4689,9 @@ std::string g_resumeNext;
         Sidebar(dl, ImVec2(o.x + 1.0f, top), ImVec2(o.x + kSideW, o.y + H - 1.0f), a);
 
         float x0 = o.x + kSideW, mw = W - kSideW;
-        Header(dl, ImVec2(x0, top), mw, a);
-        dl->AddLine(ImVec2(x0, top + kHeaderH - 0.5f), ImVec2(o.x + W, top + kHeaderH - 0.5f), Fade(t.Border, a));
+    // Drawn before the header so the header's activity strip sits on top.
+    dl->AddLine(ImVec2(x0, top + kHeaderH - 0.5f), ImVec2(o.x + W, top + kHeaderH - 0.5f), Fade(t.Border, a));
+    Header(dl, ImVec2(x0, top), mw, a);
 
         // The conversation column: messages, queued messages, then the composer card.
         float colW = VMin(kColumnW, mw - 48.0f);
@@ -4684,6 +4800,9 @@ std::string g_resumeNext;
         float rise = (1.0f - EaseF(Ease::OutBack, g_prompt)) * 14.0f;
         ImVec2 mn(floorf((disp.x - bw) * 0.5f), floorf((disp.y - bh) * 0.5f + rise));
         ImVec2 mx(mn.x + bw, mn.y + bh);
+        // Lifted off the dimmed page: the shadow is the only thing telling the
+        // eye this panel is in front of the app rather than part of it.
+        SoftShadow(dl, mn, mx, 22.0f, (int)(170.0f * e));
         dl->AddRectFilled(mn, mx, Fade(t.Section, e));
         dl->AddRect(mn, mx, Fade(t.Accent, e * 0.9f));
 
@@ -4870,6 +4989,8 @@ void JbPicker()
     ImVec2 mx(mn.x + bw, mn.y + bh);
     mn.y += rise;
     mx.y += rise;
+    // Lifted off the dimmed page, so the kit reads as a layer above the app.
+    SoftShadow(dl, mn, mx, 22.0f, (int)(170.0f * e));
     dl->AddRectFilled(mn, mx, Fade(t.Section, e));
     dl->AddRect(mn, mx, Fade(t.Accent, e * 0.9f));
 
@@ -4956,8 +5077,14 @@ void JbPicker()
         float la = 1.0f;
         if (!g_jbLandName.empty() && j.name == g_jbLandName && t.Animations)
             la = 1.0f - Clamp01(g_jbLand);
-        const float ar = e * la * (t.Animations ? 0.35f + 0.65f * EaseF(Ease::OutCubic, 1.0f - Clamp01(g_jbLand)) : 1.0f);
-        const float dy = (1.0f - la) * 6.0f;
+        // The list arrives in a short cascade rather than as one block: on the
+        // way in each row trails the one above it by a few frames, which reads
+        // as the panel settling instead of appearing.
+        float stg = 1.0f;
+        if (t.Animations)
+            stg = Clamp01((g_jbAnim - 0.18f - (float)index * 0.028f) / 0.42f);
+        const float ar = e * la * stg * (t.Animations ? 0.35f + 0.65f * EaseF(Ease::OutCubic, 1.0f - Clamp01(g_jbLand)) : 1.0f);
+        const float dy = (1.0f - la) * 6.0f + (1.0f - stg) * 4.0f;
         ImVec2 q0(r0.x, r0.y + dy), q1(r1.x, r1.y + dy);
         if (on || hot) dl->AddRectFilled(q0, q1, Fade(on ? t.Element : t.ElementHover, ar));
         if (!g_jbLandName.empty() && j.name == g_jbLandName) dl->AddRect(q0, q1, Fade(t.Accent, ar));
