@@ -9,7 +9,7 @@
   The version comes from kVersion in ui/ui.cpp unless -Version is given.
 #>
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Release\abliterated.exe'),
+    [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Release\okjailbreak.exe'),
     [string]$Out = (Join-Path $PSScriptRoot '..\dist'),
     [string]$Version
 )
@@ -28,7 +28,7 @@ if (-not $Version) {
     else { $Version = "0.0" }
 }
 
-$name = "abliterated-$Version"
+$name = "okjailbreak-$Version"
 $stage = Join-Path $Out $name
 $zip = Join-Path $Out "$name.zip"
 

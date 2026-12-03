@@ -61,7 +61,7 @@ namespace velo
 
     // ================================================================= theme
     // Mirrors VelocityTheme's presets value-for-value.
-    enum class Preset { Navy, Indigo, Carbon, Rose, Azure, Cyan, Orchid, Electro, Geek, Tensura, Mono };
+    enum class Preset { Navy, Indigo, Carbon, Rose, Azure, Cyan, Orchid, Electro, Geek, Tensura, Mono, Okbro };
 
     // Mirrors VelocityTheme 1:1. Colors are packed ImU32 (what ImDrawList wants);
     // metrics are in pixels.

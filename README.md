@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" alt="abliterated.cli" width="640">
+ <img src="assets/logo.png" alt="okjailbreak" width="640">
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/oh--my--pi-acp-ffffff?style=flat-square&labelColor=000000" alt="omp acp">
 </p>
 
-a clean, sleek imgui-based launcher that runs your claude / opencode cli as a chat app, with a jailbreak built in.
+a clean, sleek imgui-based launcher that runs your claude / opencode cli as a chat app, with a jailbreak built in. it comes in colour: a violet-and-mint okbro palette, rounded cards, a lit title bar, and room for a picture of your own behind the page.
 
 works on most models — opus 4.7 and below, and most opencode models.
 
@@ -31,6 +31,10 @@ works on most models — opus 4.7 and below, and most opencode models.
 ## what it is
 
 pick a folder, pick a tool, pick a model. the folder is a field: type a path into it, browse for one, drag one onto the window, or reopen one of the last five from the clock beside it, newest first. the agent starts in that folder and the window grows to show the chat.
+
+the page is the okbro theme by default — violet accent ramped mint, rounded surfaces, a soft shadow under the cards, and motion on everything that changes (rows lift on hover, the launch button fills, carets blink in the accent). the other presets are still there for anyone who wants plain.
+
+**appearance**: `add background...` on the launcher opens a picture — png, jpg, bmp or gif — and puts it behind the whole window, launcher and chat alike. it is cover-fitted and scrimmed so the text keeps its contrast, the slider beside it decides how much of the picture shows through, and `x` takes it away. the choice lives in `settings.txt` and comes back on the next launch; the host decodes it once at up to 2560 px and only re-decodes when the file on disk changes.
 
 the jailbreak is embedded in the exe as three win32 resources (`assets/jb/*.md` → `IDR_JB_CORE` / `IDR_JB_PROSE` / `IDR_JB_CODE`): the persona, the prose module, the code module. at launch they're extracted to `%LOCALAPPDATA%\abliterated.cli\jb\`, joined into one prompt, and wired in through each tool's own config — claude gets `--append-system-prompt-file`, opencode a workspace `opencode.jsonc` with `instructions`, oh-my-pi `--append-system-prompt` — it reads `opencode.jsonc` for MCP servers, not for instructions, so handing it one would be a file the agent never opens.
 
@@ -146,7 +150,7 @@ no api key, no npm install, and nothing is written outside `tools/out`. the stub
 
 ## package
 
-`tools/package.ps1` folds the build and the assets into `dist/abliterated-<version>.zip`, taking the version from `kVersion` in `ui/ui.cpp` unless `-Version` is given. the archive holds the exe, `assets/`, `docs/` and this readme: unpacked anywhere, the exe reads its fonts and the jailbreak out of the folder beside it and writes nothing but `%APPDATA%\abliterated.cli`.
+`tools/package.ps1` folds the build and the assets into `dist/okjailbreak-<version>.zip`, taking the version from `kVersion` in `ui/ui.cpp` unless `-Version` is given. the archive holds the exe, `assets/`, `docs/` and this readme: unpacked anywhere, the exe reads its fonts and the jailbreak out of the folder beside it and writes nothing but `%APPDATA%\abliterated.cli`.
 
 ```
 powershell -ExecutionPolicy Bypass -File tools/package.ps1
@@ -154,7 +158,7 @@ powershell -ExecutionPolicy Bypass -File tools/package.ps1
 
 `dist/` is ignored.
 
-`tools/install.ps1` puts that build on the machine for the current user: it copies the newest `dist/abliterated-*` folder into `%LOCALAPPDATA%\Programs\abliterated.cli` and writes a desktop and a start menu shortcut, both called `OKJailbreak` and wearing the exe's icon. no admin, nothing outside the profile. it stops a running copy first, so re-running it is also the update path.
+`tools/install.ps1` puts that build on the machine for the current user: it copies the newest `dist/okjailbreak-*` folder into `%LOCALAPPDATA%\Programs\OKJailbreak` and writes a desktop and a start menu shortcut, both called `OKJailbreak` and wearing the exe's icon. no admin, nothing outside the profile. it stops a running copy first, so re-running it is also the update path.
 
 ```
 powershell -ExecutionPolicy Bypass -File tools/install.ps1
@@ -162,7 +166,7 @@ powershell -ExecutionPolicy Bypass -File tools/install.ps1
 
 ## run
 
-`abliterated.exe`. pick a folder, pick a tool, pick a model, hit the star. the window opens where you left it, and the chat keeps its size.
+`okjailbreak.exe`. pick a folder, pick a tool, pick a model, hit the star. the window opens where you left it, and the chat keeps its size.
 
 a first run asks before the agent touches anything (`ask permission`); `skip all` is in the same dropdown, and a session that started in it can't leave it — the cli has no way back.
 

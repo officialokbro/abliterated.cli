@@ -41,7 +41,7 @@
   <PropertyGroup>
     <OutDir>$(ProjectDir)bin\$(Configuration)\</OutDir>
     <IntDir>$(ProjectDir)bin\obj\$(Configuration)\</IntDir>
-    <TargetName>abliterated</TargetName>
+    <TargetName>okjailbreak</TargetName>
   </PropertyGroup>
 
   <ItemDefinitionGroup>

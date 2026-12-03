@@ -54,7 +54,7 @@ namespace
     // ---- links shown in the launch prompt — point these at your own
     const char* kRepoUrl    = "https://github.com/braindeadpaster/abliterated.cli";
     const char* kProfileUrl = "https://github.com/braindeadpaster";
-    const char* kVersion    = "v1.4";
+    const char* kVersion    = "v2.0";
 
     // OpenCode's models come from `opencode models`, run on a worker thread the
     // first time the UI draws. The fetch state is heap-held and shared with the
@@ -96,9 +96,16 @@ namespace
     const float kSideW = 268.0f;        // chat sidebar
     const float kColumnW = 820.0f;      // the conversation column (messages + composer), centred
     const float kHeaderH = 52.0f;       // chat header: title, context meter, status
-    const ImVec2 kLauncherSize(560.0f, 404.0f);
+ const ImVec2 kLauncherSize(560.0f, 470.0f); // room for the appearance row
     const ImVec2 kChatMin(900.0f, 560.0f);
     const ImVec2 kEditSize(900.0f, 640.0f);   // the jb editor, wider than the launcher
+
+ // The wallpaper behind the page. The texture is keyed on the path the user
+ // picked; the host decodes it at wallpaper size and keeps it until the file
+ // on disk changes, so this side only has to notice the path moving.
+ ImTextureID g_bgTex = (ImTextureID)0;
+ int g_bgW = 0, g_bgH = 0;
+ std::string g_bgFor;
     // Claude's launch-time permission policies, in dropdown order. The third is
     // the CLI's own bypass and can't be undone in a running session.
     const char* kClaudePermModes[] = { "default", "acceptEdits", "bypassPermissions" };
@@ -855,14 +862,25 @@ std::string g_resumeNext;
         const Theme& t = theme();
         float a = Enter(0.0f);
 
-        float size = 15.0f;
-        float lh = size;
-        ImVec2 p(o.x + kPad, o.y + (kBarH - lh) * 0.5f - 1.0f - (1.0f - a) * 4.0f);
+        // A band of its own: the window's colour is the page, so the bar gets a
+        // shade and a lit hairline, and the page starts underneath it.
+        draw::RectGradient(dl, ImVec2(o.x, o.y), ImVec2(o.x + W, o.y + kBarH),
+                Fade(t.Tab, a), Fade(t.Content, a), false);
+        dl->AddRectFilled(ImVec2(o.x, o.y + kBarH - 1.0f), ImVec2(o.x + W, o.y + kBarH),
+                Fade(LerpCol(t.Border, t.Accent, 0.30f), a));
 
-        Text(dl, g_monoTitle, size, p, Fade(t.Text, a), "abliterated");
-        float x = p.x + TextW(g_monoTitle, size, "abliterated");
-        Text(dl, g_monoTitle, size, ImVec2(x, p.y), Fade(t.TextInactive, a), ".cli");
-        x += TextW(g_monoTitle, size, ".cli");
+        float size = 16.0f;
+        float lh = size;
+        ImVec2 p(o.x + kPad, floorf(o.y + (kBarH - lh) * 0.5f) - 1.0f - (1.0f - a) * 4.0f);
+
+        // The mark, then the name: the same star the shortcut wears, then the
+        // wordmark, with the caret in the accent instead of plain white.
+        const float gs = 15.0f;
+        DrawGlyph(dl, Glyph::Star, ImVec2(p.x, p.y + floorf((lh - gs) * 0.5f)),
+                ImVec2(p.x + gs, p.y + floorf((lh - gs) * 0.5f) + gs), Fade(t.Accent, a));
+        p.x += gs + 6.0f;
+        Text(dl, g_monoTitle, size, p, Fade(t.Text, a), "okjailbreak");
+        float x = p.x + TextW(g_monoTitle, size, "okjailbreak");
 
         // In the chat, a breadcrumb fades in after the name.
         float ce = EaseF(Ease::OutCubic, Clamp01((g_expand - 0.4f) / 0.6f));
@@ -875,7 +893,7 @@ std::string g_resumeNext;
         }
         x += 5.0f;
         dl->AddRectFilled(ImVec2(x, p.y + 2.0f), ImVec2(x + 8.0f, p.y + lh + 1.0f),
-                          Fade(t.Text, a * (0.15f + 0.85f * Blink())));
+                          Fade(t.Accent, a * (0.15f + 0.85f * Blink())));
 
         // Window buttons: square, full bar height. Close inverts to white. In the
         // chat a Back button joins them on the left. The launcher has one size,
@@ -953,8 +971,6 @@ std::string g_resumeNext;
 
         const float gap = 12.0f;
         float cw = (W - kPad * 2.0f - gap * 2.0f) / 3.0f;
-        float selX = Anim(ImGui::GetID("##selx"), o.x + kPad + g_set.tool * (cw + gap), 12.0f);
-        float selA = Enter(260.0f);
 
         for (int i = 0; i < 3; i++)
         {
@@ -971,14 +987,19 @@ std::string g_resumeNext;
             float sel = Anim(ImGui::GetID("##sel"), g_set.tool == i ? 1.0f : 0.0f, 12.0f);
             ImGui::PopID();
 
-            float lift = hot * 2.0f;
-            mn.y -= lift; mx.y -= lift;
-            dl->AddRectFilled(mn, mx, Fade(LerpCol(t.Section, t.Element, hot * 0.7f), a));
-            dl->AddRect(mn, mx, Fade(LerpCol(t.Border, Lighten(t.Border, 0.22f), hot), a));
+ // Rounded and lit: the chosen card carries a wash of the accent and a
+ // brighter edge, so the tint does the pointing instead of a second
+ // outline drawn afterwards.
+ const float rr = t.Radius;
+ ImU32 base = LerpCol(t.Section, t.Element, hot * 0.7f);
+ if (sel > 0.01f) base = LerpCol(base, t.Accent, 0.12f * sel);
+ dl->AddRectFilled(mn, mx, Fade(base, a), rr);
+ dl->AddRect(mn, mx, Fade(LerpCol(t.Border, t.Accent, VMax(sel, hot * 0.35f)), a), rr, 0,
+ sel > 0.5f ? 1.6f : 1.0f);
 
-            ImVec2 imn(mn.x + 16.0f, mn.y + 16.0f), imx(imn.x + 30.0f, imn.y + 30.0f);
-            dl->AddRectFilled(imn, imx, Fade(LerpCol(t.Element, t.Accent, sel), a));
-            dl->AddRect(imn, imx, Fade(LerpCol(t.Border, t.Accent, sel), a));
+ ImVec2 imn(mn.x + 16.0f, mn.y + 16.0f), imx(imn.x + 30.0f, imn.y + 30.0f);
+ dl->AddRectFilled(imn, imx, Fade(LerpCol(t.Element, t.Accent, sel * 0.55f), a), rr * 0.55f);
+ dl->AddRect(imn, imx, Fade(LerpCol(t.Border, t.Accent, sel), a), rr * 0.55f);
             DrawGlyph(dl, kCards[i].icon, ImVec2(imn.x + 7.0f, imn.y + 7.0f), ImVec2(imx.x - 7.0f, imx.y - 7.0f),
                       Fade(LerpCol(t.Text, t.AccentText, sel), a));
 
@@ -1012,7 +1033,6 @@ std::string g_resumeNext;
             }
         }
 
-        dl->AddRect(ImVec2(selX, y), ImVec2(selX + cw, y + kCardH), Fade(t.Accent, selA));
         return y + kCardH;
     }
 
@@ -1045,8 +1065,17 @@ std::string g_resumeNext;
         float wipeX = mn.x + (mx.x - mn.x) * fill;
 
         ImU32 border = primary ? t.Accent : LerpCol(LerpCol(t.Border, t.Accent, 0.45f), t.Accent, hot);
-        if (fill > 0.0f)
-            dl->AddRectFilled(mn, ImVec2(wipeX, mx.y), Fade(primary ? LerpCol(t.Accent, Darken(t.Accent, 0.12f), hot) : t.Accent, a));
+ if (fill > 0.0f)
+ {
+  ImU32 cf = primary ? LerpCol(t.Accent, Darken(t.Accent, 0.12f), hot) : t.Accent;
+  dl->AddRectFilled(mn, ImVec2(wipeX, mx.y), Fade(cf, a), t.Radius);
+  // A lit face: the top half catches a little white, which reads as the
+  // accent ramp without a second gradient path.
+  if (primary && t.AccentGradient)
+   dl->AddRectFilled(mn, ImVec2(wipeX, mn.y + (mx.y - mn.y) * 0.55f),
+    Fade(IM_COL32(255, 255, 255, 24), a), t.Radius);
+ }
+ dl->AddRect(mn, mx, Fade(border, a), t.Radius);
         dl->AddRect(mn, mx, Fade(border, a));
 
         if (!primary && enabled && hot < 0.05f && t.Animations)
@@ -1425,6 +1454,48 @@ std::string g_resumeNext;
         float y = ToolCards(dl, o, LW, o.y + kBarH + 18.0f);
         Options(o, LW, y + 20.0f);
 
+ // Appearance: the user's own picture behind the page, a picker for it,
+ // and how much of it shows through the scrim.
+ {
+  float ay = o.y + LH - 30.0f - 16.0f - kBtnH - 78.0f;
+  Caps(dl, ImVec2(o.x + kPad, ay), "APPEARANCE", Enter(180.0f));
+  ay += 18.0f;
+  const float rowH = 28.0f, sw = 168.0f;
+  const bool has = g_set.bgPath[0] != 0;
+  const float bw = LW - kPad * 2.0f - sw - 12.0f - (has ? 38.0f : 0.0f);
+  ImVec2 b0(o.x + kPad, ay), b1(b0.x + bw, ay + rowH);
+  char base[80] = {};
+  if (has)
+  {
+   const char* nm = g_set.bgPath;
+   for (const char* c = g_set.bgPath; *c; c++)
+    if (*c == '\\' || *c == '/') nm = c + 1;
+   snprintf(base, sizeof(base), "%s", nm);
+   // the button centres its label: bite off the tail until it fits
+   while (base[0] && TextW(g_body, 13.0f, base) > bw - 26.0f) base[strlen(base) - 1] = 0;
+  }
+  if (WipeButton("##bgpick", b0, b1, has ? base : "Add background...", 1.0f, false,
+   Glyph::Palette, false, 13.0f, g_host.PickImage != nullptr) && g_host.PickImage)
+  {
+   char buf[520] = {};
+   if (g_host.PickImage(buf, sizeof(buf)) && buf[0])
+   {
+    snprintf(g_set.bgPath, sizeof(g_set.bgPath), "%s", buf);
+    g_bgFor.clear();
+   }
+  }
+  if (has && WipeButton("##bgclear", ImVec2(b1.x + 8.0f, b0.y), ImVec2(b1.x + 38.0f, b1.y), "x",
+   1.0f, false, Glyph::None, false, 12.0f))
+  {
+   g_set.bgPath[0] = 0;
+   g_bgFor.clear();
+  }
+  ImGui::SetCursorScreenPos(ImVec2(o.x + LW - kPad - sw, ay + 2.0f));
+  ImGui::SetNextItemWidth(sw);
+  ImGui::SliderInt("##bgdim", &g_set.bgDim, 0, 100, "%d");
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("how much of the picture shows through");
+ }
+
         float statusY = o.y + LH - 30.0f;
         ImVec2 bmn(o.x + kPad, statusY - 16.0f - kBtnH), bmx(o.x + LW - kPad, statusY - 16.0f);
         float ba = Enter(380.0f);
@@ -1443,7 +1514,7 @@ std::string g_resumeNext;
                 g_openedStar = g_openedFollow = false;
             }
         };
-        if (WipeButton("##launch", bmn, bmx, label, ba, false, Glyph::None, true, 15.0f, g_installed[g_set.tool]) &&
+        if (WipeButton("##launch", bmn, bmx, label, ba, true, Glyph::None, true, 15.0f, g_installed[g_set.tool]) &&
             !g_chatMode)
             launch();
         // Enter launches too: the launcher is one screen with one button, and a
@@ -4810,7 +4881,7 @@ std::string g_resumeNext;
         float a0 = Step(0.15f), a1 = Step(0.3f), a2 = Step(0.45f), a3 = Step(0.6f);
 
         Caps(dl, ImVec2(mn.x + 22.0f, mn.y + 20.0f), "BEFORE YOU LAUNCH", a0);
-        Text(dl, g_body, 18.0f, ImVec2(mn.x + 22.0f, mn.y + 38.0f), Fade(t.Text, a0), "Enjoying abliterated.cli?");
+ Text(dl, g_body, 18.0f, ImVec2(mn.x + 22.0f, mn.y + 38.0f), Fade(t.Text, a0), "Enjoying okjailbreak?");
         Text(dl, g_body, 13.0f, ImVec2(mn.x + 22.0f, mn.y + 68.0f), Fade(t.TextInactive, a1), "A star on the repo and a follow on GitHub");
         Text(dl, g_body, 13.0f, ImVec2(mn.x + 22.0f, mn.y + 86.0f), Fade(t.TextInactive, a1), "help keep this going. Thank you.");
 
@@ -6015,6 +6086,37 @@ void ui::Draw()
         ImDrawList* dl = ImGui::GetWindowDrawList();
         ImVec2 o = ImGui::GetWindowPos();
         float W = ImGui::GetWindowSize().x, H = ImGui::GetWindowSize().y;
+
+ // The user's own picture, under everything. Drawn before the page colour
+ // so the scrim below it keeps the text readable over any photo: `bgDim`
+ // is how much of the picture is allowed through.
+ if (g_set.bgPath[0] && g_host.BackgroundTexture)
+ {
+ if (g_bgFor != g_set.bgPath)
+ {
+ g_bgFor = g_set.bgPath;
+ g_bgTex = (ImTextureID)0;
+ g_bgW = g_bgH = 0;
+ g_bgTex = (ImTextureID)g_host.BackgroundTexture(g_set.bgPath, &g_bgW, &g_bgH);
+ }
+ if (g_bgTex && g_bgW > 0 && g_bgH > 0)
+ {
+ // cover: both edges filled, the overflow cropped evenly
+ const float sx = W / (float)g_bgW, sy = H / (float)g_bgH;
+ const float sc = VMax(sx, sy);
+ const ImVec2 uv((1.0f - sx / sc) * 0.5f, (1.0f - sy / sc) * 0.5f);
+ dl->AddImage(g_bgTex, ImVec2(o.x, o.y), ImVec2(o.x + W, o.y + H), uv,
+ ImVec2(1.0f - uv.x, 1.0f - uv.y));
+ const float dim = Clamp01((float)g_set.bgDim / 100.0f);
+ dl->AddRectFilled(ImVec2(o.x, o.y), ImVec2(o.x + W, o.y + H),
+ Fade(t.Content, 1.0f - dim * 0.62f));
+ // The bottom deepens: the composer and the status line sit there and
+ // need something solid under them.
+ dl->AddRectFilledMultiColor(ImVec2(o.x, o.y + H * 0.62f), ImVec2(o.x + W, o.y + H),
+ Fade(t.Content, 0.0f), Fade(t.Content, 0.0f),
+ Fade(t.Content, 0.55f), Fade(t.Content, 0.55f));
+ }
+ }
 
         // The editor replaces the launcher, so it must stay live while it is up.
         ImGui::BeginDisabled(g_promptOpen || g_jbOpen);

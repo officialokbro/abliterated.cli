@@ -1,5 +1,5 @@
 # Installs the packaged build for the current user: copies the newest
-# dist/abliterated-* folder into %LOCALAPPDATA%\Programs\abliterated.cli and
+# dist/okjailbreak-* folder into %LOCALAPPDATA%\Programs\OKJailbreak and
 # writes a Desktop and a Start Menu shortcut called OKJailbreak. Nothing
 # outside the user's own profile is touched, and no admin rights are needed.
 #
@@ -16,24 +16,24 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
 if (-not $Source) {
-  $dirs = Get-ChildItem (Join-Path $root 'dist') -Directory -Filter 'abliterated-*' -ErrorAction SilentlyContinue |
+  $dirs = Get-ChildItem (Join-Path $root 'dist') -Directory -Filter 'okjailbreak-*' -ErrorAction SilentlyContinue |
           Sort-Object Name -Descending
   if (-not $dirs) { throw 'nothing packaged in dist; run tools\package.ps1 first' }
   $Source = $dirs[0].FullName
 }
-if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\abliterated.cli' }
-if (-not (Test-Path (Join-Path $Source 'abliterated.exe'))) { throw "no abliterated.exe in $Source" }
+if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\OKJailbreak' }
+if (-not (Test-Path (Join-Path $Source 'okjailbreak.exe'))) { throw "no okjailbreak.exe in $Source" }
 
-$running = Get-Process abliterated -ErrorAction SilentlyContinue
+$running = Get-Process okjailbreak -ErrorAction SilentlyContinue
 if ($running) {
-  if ($NoStop) { throw 'abliterated is running; close it or drop -NoStop' }
+  if ($NoStop) { throw 'okjailbreak is running; close it or drop -NoStop' }
   $running | Stop-Process -Force
   Start-Sleep -Milliseconds 400
 }
 
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
 Copy-Item -Path (Join-Path $Source '*') -Destination $InstallDir -Recurse -Force
-$exe = Join-Path $InstallDir 'abliterated.exe'
+$exe = Join-Path $InstallDir 'okjailbreak.exe'
 Write-Host ("ok " + $exe)
 
 if (-not $SkipShortcuts) {

@@ -382,7 +382,35 @@ namespace velo
         return t;
     }
 
-    // Mono — strict black and white, square. The accent *is* white, so primary
+    // okjailbreak — the house look: ink instead of black, one violet-to-aqua
+// ramp doing the talking, and rounded cards with room to breathe. The accent
+// is the only loud colour on the page, so a lit fill reads as "this one"
+// without needing a second hue beside it.
+static Theme MakeOkbro()
+{
+ Theme t = MakeBase();
+ t.Accent = RGBA(140, 124, 255); t.Accent2 = RGBA(55, 224, 200);
+ t.AccentGradient = true; t.GradientVertical = true;
+ t.AccentText = RGBA(10, 7, 20);
+ t.Text = RGBA(232, 236, 246); t.TextInactive = RGBA(143, 154, 179);
+ t.TextShadow = RGBA(4, 6, 11, 200); t.TextShadows = true;
+ t.Outline = RGBA(5, 7, 12); t.Inline = RGBA(60, 71, 99);
+ t.Content = RGBA(10, 13, 20); t.Tab = RGBA(12, 16, 25);
+ t.Section = RGBA(18, 23, 36); t.Header = RGBA(22, 28, 43);
+ t.Element = RGBA(23, 30, 46); t.ElementHover = RGBA(32, 41, 66);
+ t.Border = RGBA(42, 51, 72);
+ t.Risky = RGBA(255, 107, 129); t.Positive = RGBA(91, 228, 155);
+ t.Warning = RGBA(255, 196, 87);
+ t.Radius = 10.0f;
+ t.RowHeight = 20.0f; t.ItemSpacing = 6.0f; t.InnerPadding = 12.0f; t.TabHeight = 30.0f;
+ t.FieldHeight = 32.0f; t.SliderHeight = 4.0f; t.HeaderHeight = 30.0f; t.CheckboxSize = 14.0f;
+ t.InlineFields = true; t.FieldFraction = 0.46f;
+ t.CheckboxRight = true; t.CheckboxSwitch = true; t.SliderKnobRound = true;
+ t.DimOffLabels = true; t.MutedFieldText = true;
+ t.RowDivider = 0.5f; t.AnimationSpeed = 1.1f;
+ return t;
+}
+// Mono — strict black and white, square. The accent *is* white, so primary
     // fills invert (white box, black text) instead of taking on a colour.
     static Theme MakeMono()
     {
@@ -425,6 +453,7 @@ namespace velo
         case Preset::Geek:    theme() = MakeGeek();    break;
         case Preset::Tensura: theme() = MakeTensura(); break;
         case Preset::Mono:    theme() = MakeMono();    break;
+        case Preset::Okbro:   theme() = MakeOkbro();   break;
         default:             theme() = MakeNavy();   break;
         }
     }

@@ -27,6 +27,8 @@
 #include <windowsx.h>
 #include <shobjidl.h>
 #include <wincodec.h>
+#include <commdlg.h>
+#pragma comment(lib, "comdlg32.lib")
 #include <unordered_map>
 #include <stdio.h>
 #include <string.h>
@@ -331,6 +333,8 @@ static void LoadSettings()
             if (eq && eq > line + 5) s.jbAt.emplace_back(std::string(line + 5, (size_t)(eq - (line + 5))), std::string(eq + 1));
         }
         else if (sscanf_s(line, "skipPrompt=%d", &v) == 1) s.skipPrompt = v != 0;
+ else if (strncmp(line, "bgPath=", 7) == 0) snprintf(s.bgPath, sizeof(s.bgPath), "%s", line + 7);
+ else if (sscanf_s(line, "bgDim=%d", &v) == 1) s.bgDim = v;
         else if (sscanf_s(line, "chatW=%d", &v) == 1) s.chatW = v;
         else if (sscanf_s(line, "chatH=%d", &v) == 1) s.chatH = v;
         else if (sscanf_s(line, "winPos=%d", &v) == 1) s.winPos = v != 0;
@@ -366,6 +370,8 @@ static std::string SettingsText()
              s.claudeModelId, s.claudePerm, s.chatW, s.chatH, s.winPos ? 1 : 0, s.winX, s.winY,
              s.reduceMotion ? 1 : 0, s.folder);
     std::string out = head;
+ if (s.bgPath[0]) { out += "bgPath="; out += s.bgPath; out += '\n'; }
+ { char b[24]; snprintf(b, sizeof(b), "bgDim=%d\n", s.bgDim); out += b; }
     if (s.jbDefault[0]) { out += "jbDefault="; out += s.jbDefault; out += '\n'; }
     for (int i = 0; i < 3; i++)
         if (s.jbTool[i][0])
@@ -449,97 +455,182 @@ static uint64_t HashBytes(const void* data, int size)
     return h;
 }
 
+// Decodes one image blob into a texture whose long side is at most `cap`.
+// Attachment thumbs pass 128 and the wallpaper passes 2560; the calls differ
+// only in where the bytes came from and how big the copy is allowed to be.
+static ID3D11ShaderResourceView* DecodeImageTexture(const void* data, int size, UINT cap,
+ int* ow, int* oh)
+{
+ if (!data || size <= 0 || !g_device || !ow || !oh || cap == 0) return nullptr;
+ *ow = 0; *oh = 0;
+ IWICImagingFactory* fac = nullptr;
+ if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+ IID_PPV_ARGS(&fac))) || !fac)
+ return nullptr;
+ IStream* stream = nullptr;
+ if (FAILED(::CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || !stream) { fac->Release(); return nullptr; }
+
+ ID3D11ShaderResourceView* out = nullptr;
+ ULONG written = 0;
+ stream->Write(data, (ULONG)size, &written);
+ LARGE_INTEGER zero = {};
+ stream->Seek(zero, STREAM_SEEK_SET, nullptr);
+ IWICBitmapDecoder* dec = nullptr;
+ if (written == (ULONG)size &&
+ SUCCEEDED(fac->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) && dec)
+ {
+ IWICBitmapFrameDecode* frame = nullptr;
+ if (SUCCEEDED(dec->GetFrame(0, &frame)) && frame)
+ {
+ UINT sw = 0, sh = 0;
+ frame->GetSize(&sw, &sh);
+ IWICFormatConverter* conv = nullptr;
+ if (SUCCEEDED(fac->CreateFormatConverter(&conv)) &&
+ SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
+ nullptr, 0.0, WICBitmapPaletteTypeCustom)))
+ {
+ UINT tw = sw, th = sh;
+ if (tw > cap || th > cap)
+ {
+ if (tw >= th) { th = (th * cap + tw - 1) / tw; tw = cap; }
+ else { tw = (tw * cap + th - 1) / th; th = cap; }
+ if (tw == 0) tw = 1;
+ if (th == 0) th = 1;
+ }
+ IWICBitmapSource* src = conv;
+ IWICBitmapScaler* scaler = nullptr;
+ if ((tw != sw || th != sh) && SUCCEEDED(fac->CreateBitmapScaler(&scaler)) &&
+ SUCCEEDED(scaler->Initialize(conv, tw, th, WICBitmapInterpolationModeFant)))
+ src = scaler;
+ else if (scaler) { scaler->Release(); scaler = nullptr; }
+
+ std::vector<unsigned char> px((size_t)tw * th * 4);
+ if (tw > 0 && th > 0 && SUCCEEDED(src->CopyPixels(nullptr, tw * 4, (UINT)px.size(), px.data())))
+ {
+ D3D11_TEXTURE2D_DESC d = {};
+ d.Width = tw; d.Height = th; d.MipLevels = 1; d.ArraySize = 1;
+ d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+ d.Usage = D3D11_USAGE_IMMUTABLE; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+ D3D11_SUBRESOURCE_DATA sd = {};
+ sd.pSysMem = px.data(); sd.SysMemPitch = tw * 4;
+ ID3D11Texture2D* tex = nullptr;
+ if (SUCCEEDED(g_device->CreateTexture2D(&d, &sd, &tex)) && tex)
+ {
+ D3D11_SHADER_RESOURCE_VIEW_DESC sv = {};
+ sv.Format = d.Format; sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+ sv.Texture2D.MipLevels = 1;
+ ID3D11ShaderResourceView* srv = nullptr;
+ if (SUCCEEDED(g_device->CreateShaderResourceView(tex, &sv, &srv)) && srv)
+ {
+ out = srv; *ow = (int)tw; *oh = (int)th;
+ }
+ tex->Release();
+ }
+ }
+ if (scaler) scaler->Release();
+ }
+ if (conv) conv->Release();
+ frame->Release();
+ }
+ dec->Release();
+ }
+ stream->Release();
+ fac->Release();
+ return out;
+}
+
 static void* HostImageTexture(const void* data, int size, int* ow, int* oh)
 {
-    if (!data || size <= 0 || !g_device || !ow || !oh) return nullptr;
-    const uint64_t key = HashBytes(data, size);
-    auto it = g_thumbs.find(key);
-    if (it != g_thumbs.end())
-    {
-        if (!it->second.srv) return nullptr;
-        *ow = it->second.w; *oh = it->second.h;
-        return it->second.srv;
-    }
-    g_thumbs[key] = Thumb();            // reserved: a failure stays a failure
+ if (!data || size <= 0 || !g_device || !ow || !oh) return nullptr;
+ const uint64_t key = HashBytes(data, size);
+ auto it = g_thumbs.find(key);
+ if (it != g_thumbs.end())
+ {
+ if (!it->second.srv) return nullptr;
+ *ow = it->second.w; *oh = it->second.h;
+ return it->second.srv;
+ }
+ g_thumbs[key] = Thumb(); // reserved: a failure stays a failure
 
-    IWICImagingFactory* fac = nullptr;
-    if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                   IID_PPV_ARGS(&fac))) || !fac)
-        return nullptr;
-    IStream* stream = nullptr;
-    if (FAILED(::CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || !stream) { fac->Release(); return nullptr; }
+ int w = 0, h = 0;
+ ID3D11ShaderResourceView* srv = DecodeImageTexture(data, size, 128, &w, &h);
+ if (srv)
+ {
+ Thumb& slot = g_thumbs[key];
+ slot.srv = srv; slot.w = w; slot.h = h;
+ }
+ const Thumb& slot = g_thumbs[key];
+ if (!slot.srv) return nullptr;
+ *ow = slot.w; *oh = slot.h;
+ return slot.srv;
+}
 
-    ULONG written = 0;
-    stream->Write(data, (ULONG)size, &written);
-    LARGE_INTEGER zero = {};
-    stream->Seek(zero, STREAM_SEEK_SET, nullptr);
-    IWICBitmapDecoder* dec = nullptr;
-    if (written == (ULONG)size &&
-        SUCCEEDED(fac->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) && dec)
-    {
-        IWICBitmapFrameDecode* frame = nullptr;
-        if (SUCCEEDED(dec->GetFrame(0, &frame)) && frame)
-        {
-            UINT sw = 0, sh = 0;
-            frame->GetSize(&sw, &sh);
-            IWICFormatConverter* conv = nullptr;
-            if (SUCCEEDED(fac->CreateFormatConverter(&conv)) &&
-                SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
-                                           nullptr, 0.0, WICBitmapPaletteTypeCustom)))
-            {
-                UINT tw = sw, th = sh;
-                const UINT cap = 128;
-                if (tw > cap || th > cap)
-                {
-                    if (tw >= th) { th = (th * cap + tw - 1) / tw; tw = cap; }
-                    else          { tw = (tw * cap + th - 1) / th; th = cap; }
-                    if (tw == 0) tw = 1;
-                    if (th == 0) th = 1;
-                }
-                IWICBitmapSource* src = conv;
-                IWICBitmapScaler* scaler = nullptr;
-                if ((tw != sw || th != sh) && SUCCEEDED(fac->CreateBitmapScaler(&scaler)) &&
-                    SUCCEEDED(scaler->Initialize(conv, tw, th, WICBitmapInterpolationModeFant)))
-                    src = scaler;
-                else if (scaler) { scaler->Release(); scaler = nullptr; }
+// The wallpaper sits behind the whole page, so it is decoded once at up to
+// 2560 px and kept until the file on disk changes. Checking the last-write
+// time every frame is cheaper than re-reading a multi-megabyte photo.
+static ID3D11ShaderResourceView* g_wall = nullptr;
+static std::string g_wallPath;
+static FILETIME g_wallTime = {};
+static long long g_wallSize = -1;
+static int g_wallW = 0, g_wallH = 0;
 
-                std::vector<unsigned char> px((size_t)tw * th * 4);
-                if (tw > 0 && th > 0 && SUCCEEDED(src->CopyPixels(nullptr, tw * 4, (UINT)px.size(), px.data())))
-                {
-                    D3D11_TEXTURE2D_DESC d = {};
-                    d.Width = tw; d.Height = th; d.MipLevels = 1; d.ArraySize = 1;
-                    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
-                    d.Usage = D3D11_USAGE_IMMUTABLE; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-                    D3D11_SUBRESOURCE_DATA sd = {};
-                    sd.pSysMem = px.data(); sd.SysMemPitch = tw * 4;
-                    ID3D11Texture2D* tex = nullptr;
-                    if (SUCCEEDED(g_device->CreateTexture2D(&d, &sd, &tex)) && tex)
-                    {
-                        D3D11_SHADER_RESOURCE_VIEW_DESC sv = {};
-                        sv.Format = d.Format; sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-                        sv.Texture2D.MipLevels = 1;
-                        ID3D11ShaderResourceView* srv = nullptr;
-                        if (SUCCEEDED(g_device->CreateShaderResourceView(tex, &sv, &srv)) && srv)
-                        {
-                            Thumb& slot = g_thumbs[key];
-                            slot.srv = srv; slot.w = (int)tw; slot.h = (int)th;
-                        }
-                        tex->Release();
-                    }
-                }
-                if (scaler) scaler->Release();
-            }
-            if (conv) conv->Release();
-            frame->Release();
-        }
-        dec->Release();
-    }
-    stream->Release();
-    fac->Release();
-    const Thumb& slot = g_thumbs[key];
-    if (!slot.srv) return nullptr;
-    *ow = slot.w; *oh = slot.h;
-    return slot.srv;
+static bool ReadFileBytes(const wchar_t* path, std::vector<unsigned char>& out)
+{
+ HANDLE f = ::CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+ nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+ if (f == INVALID_HANDLE_VALUE) return false;
+ LARGE_INTEGER size = {};
+ bool ok = ::GetFileSizeEx(f, &size) != FALSE && size.QuadPart > 0 && size.QuadPart <= (64ll << 20);
+ if (ok)
+ {
+ out.resize((size_t)size.QuadPart);
+ DWORD got = 0;
+ ok = ::ReadFile(f, out.data(), (DWORD)out.size(), &got, nullptr) != FALSE && got == out.size();
+ }
+ ::CloseHandle(f);
+ if (!ok) out.clear();
+ return ok;
+}
+
+static void* HostBackgroundTexture(const char* path, int* ow, int* oh)
+{
+ if (!path || !*path || !g_device || !ow || !oh) return nullptr;
+ wchar_t wide[1024] = {};
+ if (::MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, 1024) <= 0) return nullptr;
+ WIN32_FILE_ATTRIBUTE_DATA fa = {};
+ if (!::GetFileAttributesExW(wide, GetFileExInfoStandard, &fa)) return nullptr;
+ const long long size = ((long long)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
+ const bool same = g_wall && g_wallPath == path && g_wallSize == size &&
+ ::CompareFileTime(&fa.ftLastWriteTime, &g_wallTime) == 0;
+ if (!same)
+ {
+ if (g_wall) { g_wall->Release(); g_wall = nullptr; }
+ std::vector<unsigned char> bytes;
+ if (ReadFileBytes(wide, bytes))
+ {
+ int w = 0, h = 0;
+ g_wall = DecodeImageTexture(bytes.data(), (int)bytes.size(), 2560, &w, &h);
+ if (g_wall) { g_wallPath = path; g_wallTime = fa.ftLastWriteTime; g_wallSize = size; g_wallW = w; g_wallH = h; }
+ }
+ }
+ if (!g_wall) return nullptr;
+ *ow = g_wallW; *oh = g_wallH;
+ return g_wall;
+}
+
+static bool HostPickImage(char* out, int outSize)
+{
+ wchar_t file[1024] = {};
+ OPENFILENAMEW ofn = {};
+ ofn.lStructSize = sizeof(ofn);
+ ofn.hwndOwner = g_hwnd;
+ ofn.lpstrFilter = L"Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp\0All files\0*.*\0";
+ ofn.lpstrFile = file;
+ ofn.nMaxFile = 1024;
+ ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+ if (!::GetOpenFileNameW(&ofn)) return false;
+ if (::WideCharToMultiByte(CP_UTF8, 0, file, -1, out, outSize, nullptr, nullptr) <= 0) return false;
+ return true;
 }
 
 // ===================================================================== host callbacks
@@ -775,7 +866,7 @@ static void AttentionTick()
     wasBusy = busy;
     wasPerm = perm;
 
-    std::string title = "abliterated.cli";
+    std::string title = "OKJailbreak";
     // A pending permission outranks a running turn: the session will sit
     // there until someone clicks.
     if (perm)      title += "  -  needs you";
@@ -957,7 +1048,7 @@ static int Run()
     g_anchorX = (float)x + ww * 0.5f;
     g_anchorY = (float)y + wh * 0.5f;
 
-    g_hwnd = ::CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED, wc.lpszClassName, L"abliterated.cli",
+    g_hwnd = ::CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED, wc.lpszClassName, L"OKJailbreak",
                                WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
                                x, y, ww, wh, nullptr, nullptr, wc.hInstance, nullptr);
     ::SetLayeredWindowAttributes(g_hwnd, 0, 0, LWA_ALPHA);
@@ -993,7 +1084,7 @@ static int Run()
     ImGui_ImplWin32_SetDpiScale(g_uiScale);
     ImGui_ImplDX11_Init(g_device, g_context);
 
-    velo::Apply(velo::Preset::Mono);
+    velo::Apply(velo::Preset::Okbro);
     velo::ApplyToImGuiStyle();
     // every animation in the ui reads this one flag, and the setting is the
     // user's: snapped, or eased.
@@ -1013,6 +1104,8 @@ static int Run()
     host.OpenUrl = HostOpenUrl;
     host.PickFolder = HostPickFolder;
     host.ImageTexture = HostImageTexture;
+ host.BackgroundTexture = HostBackgroundTexture;
+ host.PickImage = HostPickImage;
     host.SaveFile = HostSaveFile;
     ui::SetHost(host);
 

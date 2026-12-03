@@ -32,7 +32,13 @@ namespace ui
         // 128 px on the long side, and reports the size it made. The host keeps
         // the copy, keyed on the bytes, so the same image is uploaded once.
         // Returns an ImTextureID (0 when the bytes are not an image).
-        void* (*ImageTexture)(const void* bytes, int size, int* w, int* h) = nullptr;
+ void* (*ImageTexture)(const void* bytes, int size, int* w, int* h) = nullptr;
+ // The same, from a path and at wallpaper size (2560 on the long side).
+ // Cached by path and last-write time, so asking every frame is a stat
+ // call and swapping the file on disk is picked up on its own.
+ void* (*BackgroundTexture)(const char* path, int* w, int* h) = nullptr;
+ // File dialog for a picture. False when cancelled.
+ bool (*PickImage)(char* out, int outSize) = nullptr;
         // Asks the user where to write a file, with `suggested` as the name it
         // starts on. False when the dialog was cancelled.
         bool (*SaveFile)(const char* suggested, char* out, int outSize) = nullptr;
@@ -46,6 +52,10 @@ namespace ui
         bool planMode = false;        // OpenCode's read-only "plan" mode
         bool skipPrompt = false;      // "don't ask again" on the star / follow prompt
         char folder[520] = "";        // working folder for either tool (UTF-8)
+ // The user's own picture behind the page: a path the host decodes, and
+ // how much of it shows through (0..100). Empty means no picture.
+ char bgPath[520] = "";
+ int bgDim = 62;
         int  claudeModel = 0;         // index into chat::ClaudeModels()
         // The same pick as a value ("opus", "sonnet", a full id). The list is
         // whatever the installed CLI serves, so the index alone can't be

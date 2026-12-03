@@ -16,7 +16,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $Exe) { $Exe = Join-Path $here "..\bin\Release\abliterated.exe" }
+if (-not $Exe) { $Exe = Join-Path $here "..\bin\Release\okjailbreak.exe" }
 if (-not $Out) { $Out = Join-Path $here "out" }
 $Exe = [System.IO.Path]::GetFullPath($Exe)
 $Out = [System.IO.Path]::GetFullPath($Out)
