@@ -153,6 +153,11 @@ namespace velo
         Bell, Info, Warning, Check, Cross, Plus, Minus,
         Home, Globe, Lock, Star, Heart, Palette, Flask, Chart, Link, Clock,
         List,
+        Image, Sun, Moon, Paperclip, ArrowUp, ArrowLeft,
+        Square, RotateCw, Copy, FileText, MessageSquare, Sparkles,
+        ChevronRight, ChevronDown, ExternalLink, Download, Key, Cpu,
+        Gauge, DollarSign, Command, CornerDownLeft, FolderOpen, History,
+        Rocket,
     };
 
     // Centres the icon's ink in mn..mx at the box's size. `thickness` is kept for

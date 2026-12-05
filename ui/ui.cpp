@@ -54,7 +54,7 @@ namespace
     // ---- links shown in the launch prompt — point these at your own
     const char* kRepoUrl    = "https://github.com/braindeadpaster/abliterated.cli";
     const char* kProfileUrl = "https://github.com/braindeadpaster";
-    const char* kVersion    = "v2.0";
+    const char* kVersion    = "v2.1";
 
     // OpenCode's models come from `opencode models`, run on a worker thread the
     // first time the UI draws. The fetch state is heap-held and shared with the
@@ -1075,8 +1075,7 @@ std::string g_resumeNext;
    dl->AddRectFilled(mn, ImVec2(wipeX, mn.y + (mx.y - mn.y) * 0.55f),
     Fade(IM_COL32(255, 255, 255, 24), a), t.Radius);
  }
- dl->AddRect(mn, mx, Fade(border, a), t.Radius);
-        dl->AddRect(mn, mx, Fade(border, a));
+        dl->AddRect(mn, mx, Fade(border, a), t.Radius);
 
         if (!primary && enabled && hot < 0.05f && t.Animations)
         {
@@ -1141,11 +1140,19 @@ std::string g_resumeNext;
         return o;
     }
 
-    void PageCaps(const char* s)
+    void PageCaps(const char* s, Glyph icon = Glyph::None)
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         ImVec2 p = ImGui::GetCursorScreenPos();
         float a = PageFade();
+        // A caption is a section marker; the icon is what makes one section
+        // tell apart from the next at a glance.
+        if (icon != Glyph::None)
+        {
+            DrawGlyph(dl, icon, ImVec2(p.x, p.y - 2.0f), ImVec2(p.x + 13.0f, p.y + 11.0f),
+                      Fade(theme().TextInactive, a), 1.2f);
+            p.x += 19.0f;
+        }
         Caps(dl, p, s, a);
 
         // Right of the caption, on the same line: which jailbreak this page
@@ -1342,7 +1349,7 @@ std::string g_resumeNext;
         ImGui::PopStyleVar(3);
         ImGui::PopStyleColor(2);
         if (WipeButton("##browse", bmn, ImVec2(p.x + w, p.y + h), "Browse", a, false,
-                       Glyph::Folder, false, 13.0f) && g_host.PickFolder)
+                       Glyph::FolderOpen, false, 13.0f) && g_host.PickFolder)
         {
             char out[520];
             if (g_host.PickFolder(out, (int)sizeof(out)))
@@ -1365,7 +1372,7 @@ std::string g_resumeNext;
         float half = (cw - 12.0f) * 0.5f;
         if (BeginPage("p_opencode", ui::Tool_OpenCode, g_set.tool, OptionsPage()))
         {
-            PageCaps("WORKING FOLDER");
+            PageCaps("WORKING FOLDER", Glyph::Folder);
             FolderRow(cw);
             ImGui::Dummy(ImVec2(1.0f, 4.0f));
             ImGui::BeginChild("##om", ImVec2(half, 30.0f), 0, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
@@ -1458,7 +1465,9 @@ std::string g_resumeNext;
  // and how much of it shows through the scrim.
  {
   float ay = o.y + LH - 30.0f - 16.0f - kBtnH - 78.0f;
-  Caps(dl, ImVec2(o.x + kPad, ay), "APPEARANCE", Enter(180.0f));
+  DrawGlyph(dl, Glyph::Palette, ImVec2(o.x + kPad, ay - 2.0f), ImVec2(o.x + kPad + 13.0f, ay + 11.0f),
+            Fade(theme().TextInactive, Enter(180.0f)), 1.2f);
+  Caps(dl, ImVec2(o.x + kPad + 19.0f, ay), "APPEARANCE", Enter(180.0f));
   ay += 18.0f;
   const float rowH = 28.0f, sw = 168.0f;
   const bool has = g_set.bgPath[0] != 0;
@@ -1475,7 +1484,7 @@ std::string g_resumeNext;
    while (base[0] && TextW(g_body, 13.0f, base) > bw - 26.0f) base[strlen(base) - 1] = 0;
   }
   if (WipeButton("##bgpick", b0, b1, has ? base : "Add background...", 1.0f, false,
-   Glyph::Palette, false, 13.0f, g_host.PickImage != nullptr) && g_host.PickImage)
+   has ? Glyph::Image : Glyph::Palette, false, 13.0f, g_host.PickImage != nullptr) && g_host.PickImage)
   {
    char buf[520] = {};
    if (g_host.PickImage(buf, sizeof(buf)) && buf[0])
@@ -1484,8 +1493,8 @@ std::string g_resumeNext;
     g_bgFor.clear();
    }
   }
-  if (has && WipeButton("##bgclear", ImVec2(b1.x + 8.0f, b0.y), ImVec2(b1.x + 38.0f, b1.y), "x",
-   1.0f, false, Glyph::None, false, 12.0f))
+  if (has && WipeButton("##bgclear", ImVec2(b1.x + 8.0f, b0.y), ImVec2(b1.x + 38.0f, b1.y), "",
+   1.0f, false, Glyph::Cross, false, 12.0f))
   {
    g_set.bgPath[0] = 0;
    g_bgFor.clear();
@@ -1514,7 +1523,7 @@ std::string g_resumeNext;
                 g_openedStar = g_openedFollow = false;
             }
         };
-        if (WipeButton("##launch", bmn, bmx, label, ba, true, Glyph::None, true, 15.0f, g_installed[g_set.tool]) &&
+        if (WipeButton("##launch", bmn, bmx, label, ba, true, Glyph::Rocket, false, 15.0f, g_installed[g_set.tool]) &&
             !g_chatMode)
             launch();
         // Enter launches too: the launcher is one screen with one button, and a
@@ -1934,7 +1943,7 @@ std::string g_resumeNext;
         // once / always, deny once / always) still fits inside the card instead
         // of spilling past its right edge.
         auto PermButtonW = [&](const chat::PermOption& po) {
-            return VMin(innerW, VMax(84.0f, TextW(g_body, 13.0f, po.name.c_str()) + 32.0f));
+            return VMin(innerW, VMax(96.0f, TextW(g_body, 13.0f, po.name.c_str()) + 50.0f));
         };
         int permRows = 1;
         if (pending && !b.permOptions.empty())
@@ -2083,7 +2092,7 @@ std::string g_resumeNext;
                     }
                     char bid[24]; snprintf(bid, sizeof(bid), "##perm%d", oi);
                     if (WipeButton(bid, ImVec2(bx, byy), ImVec2(bx + bw, byy + bh2), po.name.c_str(), ba, primary,
-                                   Glyph::None, false, 13.0f))
+                                   allowKind ? Glyph::Check : Glyph::Cross, false, 13.0f))
                         picked = oi;
                     bx += bw + 8.0f;
                 }
@@ -3498,11 +3507,7 @@ std::string g_resumeNext;
         ImU32 ic = Fade((canSend || busy) ? t.AccentText : t.TextInactive, a * ((canSend || busy) ? 1.0f : 0.5f));
         if (busy) dl->AddRectFilled(ImVec2(c.x - 4.0f, c.y - 4.0f), ImVec2(c.x + 4.0f, c.y + 4.0f), ic);
         else
-        {
-            dl->AddLine(ImVec2(c.x, c.y + 6.0f), ImVec2(c.x, c.y - 6.0f), ic, 1.6f);
-            dl->AddLine(ImVec2(c.x - 4.5f, c.y - 1.5f), ImVec2(c.x, c.y - 6.0f), ic, 1.6f);
-            dl->AddLine(ImVec2(c.x + 4.5f, c.y - 1.5f), ImVec2(c.x, c.y - 6.0f), ic, 1.6f);
-        }
+            DrawGlyph(dl, Glyph::ArrowUp, ImVec2(c.x - 7.0f, c.y - 7.0f), ImVec2(c.x + 7.0f, c.y + 7.0f), ic, 1.6f);
         // A waiting permission changes what esc does, so say that instead.
         bool waiting = false;
         for (const auto& m : st.msgs)
@@ -3609,15 +3614,30 @@ std::string g_resumeNext;
         n.loaded = true;
     }
 
-    // A page with a folded corner.
-    void FileIcon(ImDrawList* dl, ImVec2 c, ImU32 col)
+
+    // Which glyph stands for a file: pictures, executables, scripts, config and
+    // source all draw differently, so the tree reads by shape before it is read
+    // by name. Anything unrecognised is a page, which is still true.
+    Glyph FileGlyphFor(const std::string& name)
     {
-        const float w = 9.0f, h = 11.0f, f = 3.0f;
-        ImVec2 p(floorf(c.x - w * 0.5f) + 0.5f, floorf(c.y - h * 0.5f) + 0.5f);
-        ImVec2 pts[5] = { p, ImVec2(p.x + w - f, p.y), ImVec2(p.x + w, p.y + f), ImVec2(p.x + w, p.y + h), ImVec2(p.x, p.y + h) };
-        dl->AddPolyline(pts, 5, col, ImDrawFlags_Closed, 1.0f);
-        dl->AddLine(ImVec2(p.x + w - f, p.y), ImVec2(p.x + w - f, p.y + f), col);
-        dl->AddLine(ImVec2(p.x + w - f, p.y + f), ImVec2(p.x + w, p.y + f), col);
+        size_t dot = name.find_last_of('.');
+        std::string e;
+        if (dot != std::string::npos)
+            for (size_t i = dot + 1; i < name.size(); i++)
+                e += (char)tolower((unsigned char)name[i]);
+        if (e == "png" || e == "jpg" || e == "jpeg" || e == "gif" || e == "webp" || e == "bmp" ||
+            e == "ico" || e == "svg" || e == "tif" || e == "tiff")
+            return Glyph::Image;
+        if (e == "exe" || e == "dll" || e == "so" || e == "bin" || e == "obj" || e == "lib" || e == "pdb")
+            return Glyph::Cube;
+        if (e == "sh" || e == "ps1" || e == "bat" || e == "cmd" || e == "zsh")
+            return Glyph::Terminal;
+        if (e == "json" || e == "ini" || e == "toml" || e == "yaml" || e == "yml" || e == "cfg" ||
+            e == "conf" || e == "lock")
+            return Glyph::Gear;
+        if (e == "md" || e == "txt" || e == "log" || e == "rst" || e.empty())
+            return Glyph::FileText;
+        return Glyph::Code;
     }
 
     // A pencil at 45 degrees: the body, and a filled tip at the lower left.
@@ -3667,7 +3687,7 @@ std::string g_resumeNext;
                 DrawGlyph(dl, Glyph::Folder, ImVec2(x + 11.0f, cy - 6.5f), ImVec2(x + 24.0f, cy + 6.5f), ic);
             }
             else
-                FileIcon(dl, ImVec2(x + 17.5f, cy), ic);
+                DrawGlyph(dl, FileGlyphFor(k.name), ImVec2(x + 11.0f, cy - 6.5f), ImVec2(x + 24.0f, cy + 6.5f), ic, 1.2f);
             float tx = x + 31.0f;
             std::string label = Ellipsize(g_body, 13.0f, k.name, p.x + w - tx - 8.0f);
             Text(dl, g_body, 13.0f, ImVec2(tx, cy - 8.0f),
@@ -3689,10 +3709,14 @@ std::string g_resumeNext;
                 dl->AddRect(openMn, openMx, bd, 4.0f);
                 dl->AddRectFilled(copyMn, copyMx, overCopy ? Fade(t.ElementHover, a) : bg, 4.0f);
                 dl->AddRect(copyMn, copyMx, bd, 4.0f);
-                Text(dl, g_mono, 10.0f, ImVec2(openMn.x + 8.0f, openMn.y + 3.5f), Fade(overOpen ? t.Text : t.TextInactive, a), "open");
+                ImU32 ocol = Fade(overOpen ? t.Text : t.TextInactive, a);
+                DrawGlyph(dl, Glyph::ExternalLink, ImVec2(openMn.x + 12.0f, openMn.y + 2.5f),
+                          ImVec2(openMn.x + 24.0f, openMn.y + 14.5f), ocol, 1.2f);
                 ImGuiID cid = ImGui::GetID("##fcopy");
                 bool did = (g_copiedId == cid) && (ImGui::GetTime() - g_copiedAt < 1.2);
-                Text(dl, g_mono, 10.0f, ImVec2(copyMn.x + 6.0f, copyMn.y + 3.5f), Fade(overCopy || did ? t.Text : t.TextInactive, a), did ? "copied" : "copy");
+                ImU32 ccol = Fade(overCopy || did ? t.Text : t.TextInactive, a);
+                DrawGlyph(dl, did ? Glyph::Check : Glyph::Copy, ImVec2(copyMn.x + 16.0f, copyMn.y + 2.5f),
+                          ImVec2(copyMn.x + 28.0f, copyMn.y + 14.5f), ccol, 1.2f);
             }
             if (clicked)
             {
@@ -3844,9 +3868,10 @@ std::string g_resumeNext;
             float hot = Anim(ImGui::GetID("##hot"), hov ? 1.0f : 0.0f, 20.0f);
             if (hot > 0.01f) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rh), Fade(t.ElementHover, a * hot));
             float cy = p.y + rh * 0.5f;
-            FileIcon(dl, ImVec2(mn.x + 28.0f, cy), Fade(LerpCol(t.TextInactive, t.Text, hot), a));
             size_t cut = rel.find_last_of('/');
             std::string base = cut == std::string::npos ? rel : rel.substr(cut + 1);
+            DrawGlyph(dl, FileGlyphFor(base), ImVec2(mn.x + 21.0f, cy - 6.5f), ImVec2(mn.x + 34.0f, cy + 6.5f),
+                      Fade(LerpCol(t.TextInactive, t.Text, hot), a), 1.2f);
             std::string dirp = cut == std::string::npos ? std::string() : rel.substr(0, cut);
             float room = w - 44.0f;
             float dw = dirp.empty() ? 0.0f : TextW(g_mono, 10.5f, dirp.c_str()) + 8.0f;
@@ -3890,14 +3915,18 @@ std::string g_resumeNext;
         if (name.empty()) name = st.cwd;
         const char* rl = "refresh";
         float rw = TextW(g_mono, 11.0f, rl);
-        ImVec2 rmn(mx.x - 14.0f - rw - 6.0f, mn.y + 6.0f), rmx(mx.x - 8.0f, mn.y + 28.0f);
+        ImVec2 rmn(mx.x - 20.0f - rw - 6.0f, mn.y + 6.0f), rmx(mx.x - 8.0f, mn.y + 28.0f);
         ImGui::SetCursorScreenPos(rmn);
         ImGui::InvisibleButton("##refresh", ImVec2(rmx.x - rmn.x, rmx.y - rmn.y));
         bool rh = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) LoadDir(g_root);
-        Text(dl, g_mono, 11.0f, ImVec2(rmn.x + 3.0f, mn.y + 11.0f), Fade(rh ? t.Text : t.TextInactive, a), rl);
-        std::string shown = Ellipsize(g_semi, 13.5f, name, rmn.x - mn.x - 22.0f);
-        Text(dl, g_semi, 13.5f, ImVec2(mn.x + 14.0f, mn.y + 9.0f), Fade(t.Text, a), shown.c_str());
+        DrawGlyph(dl, Glyph::RotateCw, ImVec2(rmn.x, mn.y + 10.0f), ImVec2(rmn.x + 12.0f, mn.y + 22.0f),
+                  Fade(rh ? t.Text : t.TextInactive, a), 1.2f);
+        Text(dl, g_mono, 11.0f, ImVec2(rmn.x + 17.0f, mn.y + 11.0f), Fade(rh ? t.Text : t.TextInactive, a), rl);
+        std::string shown = Ellipsize(g_semi, 13.5f, name, rmn.x - mn.x - 40.0f);
+        DrawGlyph(dl, Glyph::FolderOpen, ImVec2(mn.x + 14.0f, mn.y + 9.0f), ImVec2(mn.x + 27.0f, mn.y + 22.0f),
+                  Fade(t.TextInactive, a), 1.2f);
+        Text(dl, g_semi, 13.5f, ImVec2(mn.x + 32.0f, mn.y + 9.0f), Fade(t.Text, a), shown.c_str());
 
         // Filter: a line under the header. It narrows the tree to the paths
         // that match, searched from disk, so folders that were never opened
@@ -4256,9 +4285,12 @@ std::string g_resumeNext;
             float hot = Anim(ImGui::GetID("##hot"), hov ? 1.0f : 0.0f, 16.0f);
             float on = Anim(ImGui::GetID("##on"), g_sideTab == i ? 1.0f : 0.0f, 16.0f);
             ImGui::PopID();
+            const Glyph tg = i == 0 ? Glyph::Folder : Glyph::MessageSquare;
             float lw = TextW(g_mono, 11.5f, tabs[i]);
-            Text(dl, g_mono, 11.5f, ImVec2(tmn.x + (tw - lw) * 0.5f, tmn.y + 13.0f),
-                 Fade(LerpCol(t.TextInactive, t.Text, VMax(on, hot * 0.6f)), a), tabs[i]);
+            float gx = tmn.x + (tw - (13.0f + 7.0f + lw)) * 0.5f;
+            ImU32 tc = Fade(LerpCol(t.TextInactive, t.Text, VMax(on, hot * 0.6f)), a);
+            DrawGlyph(dl, tg, ImVec2(gx, tmn.y + 12.5f), ImVec2(gx + 13.0f, tmn.y + 25.5f), tc, 1.2f);
+            Text(dl, g_mono, 11.5f, ImVec2(gx + 20.0f, tmn.y + 13.0f), tc, tabs[i]);
         }
         float ix = Anim(ImGui::GetID("##sideind"), mn.x + g_sideTab * tw, 16.0f);
         dl->AddLine(ImVec2(mn.x, mn.y + th - 0.5f), ImVec2(mx.x, mn.y + th - 0.5f), Fade(t.Border, a));
@@ -4301,6 +4333,8 @@ std::string g_resumeNext;
         char cost[32];
         snprintf(cost, sizeof(cost), "$%.4f", st.cost);
         float cw = TextW(g_mono, 11.5f, cost);
+        DrawGlyph(dl, Glyph::DollarSign, ImVec2(rx - cw - 15.0f, cy - 6.0f), ImVec2(rx - cw - 4.0f, cy + 5.0f),
+                  Fade(t.TextInactive, a * 0.85f), 1.2f);
         Text(dl, g_mono, 11.5f, ImVec2(rx - cw, cy - 7.0f), Fade(t.TextInactive, a), cost);
         rx -= cw + 20.0f;
 
@@ -4363,12 +4397,15 @@ std::string g_resumeNext;
             std::string jb = st.jbOn ? st.jbTitle : std::string("off");
             std::string sub = std::string(AgentCrumb()) + (model.empty() ? "" : "  .  " + model) +
                               "  .  jb " + jb;
-            sub = Ellipsize(g_mono, 11.0f, sub, maxW);
+            sub = Ellipsize(g_mono, 11.0f, sub, maxW - 17.0f);
             // A jailbreak that was asked for and did not land is the one thing
             // on this line worth a colour: a session quietly running without it
             // looks identical to one running with it.
             const bool jbMiss = st.jbOn && !st.jbDelivered;
-            Text(dl, g_mono, 11.0f, ImVec2(lx, cy + 3.0f), Fade(jbMiss ? t.Risky : t.TextInactive, a), sub.c_str());
+            ImU32 subCol = Fade(jbMiss ? t.Risky : t.TextInactive, a);
+            DrawGlyph(dl, st.jbOn ? Glyph::Sparkles : Glyph::Cpu,
+                      ImVec2(lx, cy + 2.0f), ImVec2(lx + 12.0f, cy + 14.0f), subCol, 1.2f);
+            Text(dl, g_mono, 11.0f, ImVec2(lx + 17.0f, cy + 3.0f), subCol, sub.c_str());
         }
 
         // The turn ending is worth a mark of its own: a green edge that fades
@@ -4781,6 +4818,8 @@ std::string g_resumeNext;
             char head[64];
             snprintf(head, sizeof(head), "%s is ready", AgentName());
             float hw = TextW(g_semi, 20.0f, head);
+            DrawGlyph(dl, Glyph::Terminal, ImVec2(floorf(x0 + (mw - 30.0f) * 0.5f), my - 74.0f),
+                      ImVec2(floorf(x0 + (mw + 30.0f) * 0.5f), my - 44.0f), Fade(t.Accent, a * 0.9f), 1.4f);
             Text(dl, g_semi, 20.0f, ImVec2(floorf(x0 + (mw - hw) * 0.5f), my - 24.0f), Fade(t.Text, a), head);
             // Nothing in the folder means nothing to click: telling someone to
             // click a file the sidebar calls an empty folder reads as a bug.
@@ -4924,8 +4963,8 @@ std::string g_resumeNext;
 
         ImVec2 l1(mx.x - 22.0f, by + 34.0f), l0(l1.x - 118.0f, by);
         ImVec2 c1(l0.x - 8.0f, l1.y), c0(c1.x - 84.0f, by);
-        bool cancel = WipeButton("##cancel", c0, c1, "Cancel", a3, false, Glyph::None, false, 13.5f) && live;
-        bool go = WipeButton("##go", l0, l1, "Launch", a3, true, Glyph::None, true, 13.5f) && live;
+        bool cancel = WipeButton("##cancel", c0, c1, "Cancel", a3, false, Glyph::Cross, false, 13.5f) && live;
+        bool go = WipeButton("##go", l0, l1, "Launch", a3, true, Glyph::Rocket, false, 13.5f) && live;
 
         if (live && ImGui::IsKeyPressed(ImGuiKey_Escape)) { cancel = true; g_escTaken = true; }
         if (live && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))) go = true;
@@ -5256,14 +5295,15 @@ void JbPicker()
     char dir[520];
     const bool haveDir = chat::JailbreakFolder(dir, (int)sizeof(dir));
     float bx = mn.x + 22.0f;
-    auto btn = [&](const char* id, const char* label, float w, bool primary, bool enabled) {
+    auto btn = [&](const char* id, const char* label, float w, bool primary, bool enabled,
+                   Glyph icon = Glyph::None) {
         ImVec2 p0(bx, h0y), p1(bx + w, h1y);
         bx += w + 8.0f;
-        return WipeButton(id, p0, p1, label, e, primary, Glyph::None, false, 12.5f, enabled) && live;
+        return WipeButton(id, p0, p1, label, e, primary, icon, false, 12.5f, enabled) && live;
     };
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
-    if (btn("##jbopenfolder", "folder", 74.0f, false, haveDir) && haveDir) g_host.OpenUrl(dir);
-    if (btn("##jbnew", "new", 68.0f, true, true))
+    if (btn("##jbopenfolder", "folder", 80.0f, false, haveDir, Glyph::FolderOpen) && haveDir) g_host.OpenUrl(dir);
+    if (btn("##jbnew", "new", 74.0f, true, true, Glyph::Plus))
     {
         // A blank one, then straight into the editor: the point of "new" is
         // writing the prompt, not naming it.
@@ -5287,7 +5327,7 @@ void JbPicker()
             const bool armed = armOf >= 0; // the confirm buttons live in the footer, not the row
     if (armed)
     {
-        if (btn("##jbdelyes", "delete for good", 126.0f, false, true))
+        if (btn("##jbdelyes", "delete for good", 140.0f, false, true, Glyph::Trash))
         {
             std::string err;
                     const std::string gone = all[(size_t)armOf].name;
@@ -5300,17 +5340,17 @@ void JbPicker()
             }
             else SetStatus(true, "delete: %s", err.c_str());
         }
-        if (btn("##jbdelnope", "keep it", 74.0f, false, true)) g_jbArmed.clear();
+        if (btn("##jbdelnope", "keep it", 86.0f, false, true, Glyph::Check)) g_jbArmed.clear();
     }
     else
     {
-        if (btn("##jbdel", "delete", 74.0f, false, canDel) && canDel)
+        if (btn("##jbdel", "delete", 86.0f, false, canDel, Glyph::Trash) && canDel)
         {
                     g_jbArmed = all[(size_t)delIdx].name;
         }
     }
-    if (btn("##jbedit", "edit", 62.0f, false, canEdit) && canEdit) { JbKitClose(); JbEditOpen(pick.name); }
-    if (btn("##jbcopy", "copy", 62.0f, false, canCopy))
+    if (btn("##jbedit", "edit", 74.0f, false, canEdit, Glyph::Wrench) && canEdit) { JbKitClose(); JbEditOpen(pick.name); }
+    if (btn("##jbcopy", "copy", 74.0f, false, canCopy, Glyph::Copy))
     {
         // A copy is the fast way to a variant: same words, one change. The
         // title is numbered, the folder is free-named, and the new row lands.
@@ -5345,13 +5385,14 @@ void JbPicker()
         else SetStatus(true, "copy: %s", err.c_str());
     }
     bx = mx.x - 22.0f;
-    auto btnR = [&](const char* id, const char* label, float w, bool primary, bool enabled) {
+    auto btnR = [&](const char* id, const char* label, float w, bool primary, bool enabled,
+                    Glyph icon = Glyph::None) {
         ImVec2 p0(bx - w, h0y), p1(bx, h1y);
         bx -= w + 8.0f;
-        return WipeButton(id, p0, p1, label, e, primary, Glyph::None, false, 12.5f, enabled) && live;
+        return WipeButton(id, p0, p1, label, e, primary, icon, false, 12.5f, enabled) && live;
     };
-            if (btnR("##jbclose", "close", 68.0f, false, true)) { g_escTaken = true; JbKitClose(); }
-    if (btnR("##jbjok", "OKJailbreak", 104.0f, false, true)) { JbKitClose(); OkJailbreakOpen(); }
+            if (btnR("##jbclose", "close", 74.0f, false, true, Glyph::Cross)) { g_escTaken = true; JbKitClose(); }
+    if (btnR("##jbjok", "OKJailbreak", 118.0f, false, true, Glyph::Sparkles)) { JbKitClose(); OkJailbreakOpen(); }
     // The second line says what the click would do, so copy and delete are
     // never a guess: the row under the mouse names itself here.
     std::string hint;
@@ -5558,7 +5599,7 @@ void JbPicker()
  const float kt = Anim(ImGui::GetID("##jbkitback"), 1.0f, 9.0f);
  ImVec2 k0(o.x + W - 22.0f - 96.0f + (1.0f - kt) * 10.0f, o.y + top - 6.0f);
  ImVec2 k1(o.x + W - 22.0f, o.y + top + 18.0f);
- if (WipeButton("##jbkitback", k0, k1, "jailbreaks", a * Clamp01(kt), false, Glyph::None, false, 12.0f))
+ if (WipeButton("##jbkitback", k0, k1, "jailbreaks", a * Clamp01(kt), false, Glyph::ArrowLeft, false, 12.0f))
  {
  // Back into the kit with a part unsaved would lose the typing on the
  // next open, so it asks the same way Esc does.
@@ -5638,13 +5679,13 @@ void JbPicker()
         ImGui::SetCursorScreenPos(ImVec2(o.x + left, footY + 10.0f));
         const bool save = WipeButton("##jbsave", ImVec2(o.x + left, footY + 10.0f),
                                      ImVec2(o.x + left + 84.0f, footY + 40.0f), "save", a, true,
-                                     Glyph::None, false, 13.0f, JbEditDirty()) && live;
+                                     Glyph::Save, false, 13.0f, JbEditDirty()) && live;
         const bool revert = WipeButton("##jbrevert", ImVec2(o.x + left + 94.0f, footY + 10.0f),
                                        ImVec2(o.x + left + 178.0f, footY + 40.0f), "revert", a, false,
-                                       Glyph::None, false, 13.0f, JbEditDirty()) && live;
+                                       Glyph::RotateCw, false, 13.0f, JbEditDirty()) && live;
         const bool close = WipeButton("##jbcloseed", ImVec2(o.x + W - 22.0f - 84.0f, footY + 10.0f),
                                       ImVec2(o.x + W - 22.0f, footY + 40.0f), "close", a, false,
-                                      Glyph::None, false, 13.0f, true) && live;
+                                      Glyph::Cross, false, 13.0f, true) && live;
 
         char stat[256];
         if (g_jbe.note.empty())
@@ -5755,7 +5796,7 @@ void JbPicker()
         const bool live = g_ben.open && g_ben.t > 0.75f;
         const ImVec2 b0(o.x + W - 22.0f - 88.0f, py + 13.0f), b1(o.x + W - 22.0f, py + 41.0f);
         const char* runLabel = bs.on ? "stop" : "run";
-        const bool runHit = WipeButton("##okjbrun", b0, b1, runLabel, a, true, Glyph::None, false,
+        const bool runHit = WipeButton("##okjbrun", b0, b1, runLabel, a, true, bs.on ? Glyph::Square : Glyph::Rocket, false,
                                        13.0f, live) && live;
 
                 // the tools a run covers: one case per jailbreak and tool
@@ -5889,7 +5930,7 @@ snprintf(secs, sizeof(secs), "%.1f", r.secs);
         ImGui::SetCursorScreenPos(ImVec2(o.x + W - 22.0f - 84.0f, footY + 10.0f));
         const bool close = WipeButton("##okjbclose", ImVec2(o.x + W - 22.0f - 84.0f, footY + 10.0f),
                                       ImVec2(o.x + W - 22.0f, footY + 40.0f), "close", a, false,
-                                      Glyph::None, false, 13.0f, live) && live;
+                                      Glyph::Cross, false, 13.0f, live) && live;
         if (runHit)
         {
             if (bs.on) chat::OkJailbreakCancel();
