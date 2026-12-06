@@ -54,7 +54,7 @@ namespace
     // ---- links shown in the launch prompt — point these at your own
     const char* kRepoUrl    = "https://github.com/braindeadpaster/abliterated.cli";
     const char* kProfileUrl = "https://github.com/braindeadpaster";
-    const char* kVersion    = "v2.2";
+    const char* kVersion    = "v2.3";
 
     // OpenCode's models come from `opencode models`, run on a worker thread the
     // first time the UI draws. The fetch state is heap-held and shared with the
@@ -118,12 +118,14 @@ namespace
     // ---- view switch: 0 = launcher, 1 = chat. Linear progress, eased where used.
     bool  g_chatMode = false;
     float g_expand = 0.0f;
+    float g_expandV = 0.0f;             // spring velocity, so the window glides both ways
     float g_viewAlpha = 1.0f;           // multiplies every Fade() while a view draws
 
     // ---- launch prompt
     bool  g_promptOpen = false;
     bool  g_jbOpen = false;        // the jailbreak list is up
     float g_jbAnim = 0.0f;
+    float g_jbAnimV = 0.0f;
 
     // The jailbreak editor. It edits the parts of one jb in place, so what the
     // next launch hands over changes without a rebuild. The window grows while
@@ -140,6 +142,7 @@ namespace
         bool  focus = false;            // put the caret in the text on the next frame
     };
     JbEditState g_jbe;
+    float g_jbeV = 0.0f;
     bool JbEditOpen(const std::string& name);   // defined with the editor, below the picker
     std::vector<char> g_jbText;        // the InputText buffer for the selected part
 
@@ -156,9 +159,11 @@ namespace
         bool  noteBad = false;
     };
     OkJailbreakUi g_ben;
+    float g_benV = 0.0f;
     void OkJailbreakOpen();
     bool  g_wantSnapshot = false;
     float g_prompt = 0.0f;
+    float g_promptV = 0.0f;
     ImTextureID g_blur = 0;
     bool  g_openedStar = false, g_openedFollow = false;
 
@@ -330,6 +335,34 @@ std::string g_resumeNext;
             IM_COL32(0, 0, 0, a), rounding);
         }
     }
+    // A wash of the accent colours behind the page, drifting a few pixels a
+    // second. It is only a few percent opaque: with a wallpaper it keeps the
+    // photo from ending at a hard edge, without one it gives the frame depth.
+    void AmbientAura(ImDrawList* dl, ImVec2 o, float W, float H)
+    {
+        const Theme& t = theme();
+        const float tm = t.Animations ? (float)ImGui::GetTime() : 0.0f;
+        // One accent field, plus a fainter echo of it: two coloured discs at
+        // full strength fight the content, and the page only needs a tint at
+        // its corners to stop reading as a flat panel.
+        struct Orb { ImU32 col; float x, y, r; int layers; };
+        const Orb orbs[2] = {
+            { t.Accent, 1.00f + 0.030f * sinf(tm * 0.10f), -0.04f + 0.030f * cosf(tm * 0.08f),
+              VMax(W, H) * 0.85f, g_set.bgPath[0] ? 10 : 16 },
+            { Lighten(t.Accent, 0.22f), -0.02f + 0.030f * cosf(tm * 0.07f + 1.3f),
+              1.00f + 0.025f * sinf(tm * 0.09f + 0.7f), VMax(W, H) * 0.75f, 6 },
+        };
+        for (const Orb& orb : orbs)
+        {
+            const ImVec2 c(o.x + W * orb.x, o.y + H * orb.y);
+            // Stacked one-alpha discs: cheap, and at this strength the steps
+            // disappear into the background instead of banding.
+            const ImU32 tint = (orb.col & 0x00FFFFFFu) | (1u << 24);
+            for (int k = 0; k < orb.layers; k++)
+                dl->AddCircleFilled(c, orb.r * (1.0f - (float)k / (float)orb.layers), tint, 64);
+        }
+    }
+
     // Wrapped text; returns the height it took.
     float Wrapped(ImDrawList* dl, ImFont* f, float size, ImVec2 p, float wrapW, ImU32 col, const char* s, const char* e = nullptr)
     {
@@ -857,6 +890,30 @@ std::string g_resumeNext;
         return clicked;
     }
 
+    // The four-point mark from the app icon, filled rather than stroked: the
+    // taskbar, the shortcut and the window then wear the same shape.
+    void SparkleMark(ImDrawList* dl, ImVec2 c, float r, ImU32 col)
+    {
+        ImVec2 pts[64];
+        const float kPi = 3.14159265f;
+        const float waist = r * 0.24f;
+        for (int k = 0; k < 4; k++)
+        {
+            const float a0 = k * kPi * 0.5f, a1 = a0 + kPi * 0.5f;
+            const ImVec2 p0(c.x + r * sinf(a0), c.y - r * cosf(a0));
+            const ImVec2 p1(c.x + r * sinf(a1), c.y - r * cosf(a1));
+            const float am = a0 + kPi * 0.25f;
+            const ImVec2 cp(c.x + waist * sinf(am), c.y - waist * cosf(am));
+            for (int i = 0; i < 16; i++)
+            {
+                const float t = (float)i / 16.0f, u = 1.0f - t;
+                pts[k * 16 + i] = ImVec2(u * u * p0.x + 2.0f * u * t * cp.x + t * t * p1.x,
+                                         u * u * p0.y + 2.0f * u * t * cp.y + t * t * p1.y);
+            }
+        }
+        dl->AddConcavePolyFilled(pts, 64, col);
+    }
+
     void TitleBar(ImDrawList* dl, ImVec2 o, float W)
     {
         const Theme& t = theme();
@@ -866,8 +923,10 @@ std::string g_resumeNext;
         // shade and a lit hairline, and the page starts underneath it.
         draw::RectGradient(dl, ImVec2(o.x, o.y), ImVec2(o.x + W, o.y + kBarH),
                 Fade(t.Tab, a), Fade(t.Content, a), false);
-        dl->AddRectFilled(ImVec2(o.x, o.y + kBarH - 1.0f), ImVec2(o.x + W, o.y + kBarH),
-                Fade(LerpCol(t.Border, t.Accent, 0.30f), a));
+        // The separator warms toward the mark: the bar and the page meet on a
+        // gradient rather than a ruler line.
+        draw::RectGradient(dl, ImVec2(o.x, o.y + kBarH - 1.0f), ImVec2(o.x + W, o.y + kBarH),
+                Fade(LerpCol(t.Border, t.Accent, 0.55f), a), Fade(t.Border, a), true);
 
         float size = 16.0f;
         float lh = size;
@@ -876,8 +935,11 @@ std::string g_resumeNext;
         // The mark, then the name: the same star the shortcut wears, then the
         // wordmark, with the caret in the accent instead of plain white.
         const float gs = 15.0f;
-        DrawGlyph(dl, Glyph::Star, ImVec2(p.x, p.y + floorf((lh - gs) * 0.5f)),
-                ImVec2(p.x + gs, p.y + floorf((lh - gs) * 0.5f) + gs), Fade(t.Accent, a));
+        const ImVec2 mark(p.x + gs * 0.5f, p.y + lh * 0.5f);
+        // a soft halo, then the mark itself
+        for (int k = 4; k >= 1; --k)
+            dl->AddCircleFilled(mark, 4.0f + k * 3.0f, Fade(t.Accent, a * 0.018f), 40);
+        SparkleMark(dl, mark, gs * 0.62f, Fade(t.Accent, a));
         p.x += gs + 6.0f;
         Text(dl, g_monoTitle, size, p, Fade(t.Text, a), "okjailbreak");
         float x = p.x + TextW(g_monoTitle, size, "okjailbreak");
@@ -952,7 +1014,6 @@ std::string g_resumeNext;
             }
         }
 
-        dl->AddLine(ImVec2(o.x, o.y + kBarH - 0.5f), ImVec2(o.x + W, o.y + kBarH - 0.5f), Fade(t.Border, a));
     }
 
     // ================================================================ cards
@@ -986,17 +1047,29 @@ std::string g_resumeNext;
             float sel = Anim(ImGui::GetID("##sel"), g_set.tool == i ? 1.0f : 0.0f, 12.0f);
             ImGui::PopID();
 
+            // The card lifts under the pointer. The hit rect submitted above
+            // stays put; moving it would slide the card out from under the
+            // cursor that is hovering it.
+            float lift = 2.0f * hot + 0.8f * sel;
+            mn.y -= lift; mx.y -= lift;
+
  // Rounded and lit: the chosen card carries a wash of the accent and a
  // brighter edge, so the tint does the pointing instead of a second
  // outline drawn afterwards.
  const float rr = t.Radius;
  ImU32 base = LerpCol(t.Section, t.Element, hot * 0.7f);
  if (sel > 0.01f) base = LerpCol(base, t.Accent, 0.12f * sel);
- dl->AddRectFilled(mn, mx, Fade(base, a), rr);
+ // A ring of accent just outside the chosen card, then a vertical wash on
+ // its face: the selection reads as a lit object instead of a coloured box.
+ if (sel > 0.02f)
+     for (int k = 4; k >= 1; --k)
+         dl->AddRect(ImVec2(mn.x - k * 2.5f, mn.y - k * 2.5f), ImVec2(mx.x + k * 2.5f, mx.y + k * 2.5f),
+                     Fade(t.Accent, a * sel * 0.045f), rr + k * 2.5f, 0, 1.0f);
+ draw::RectGradient(dl, mn, mx, Fade(Lighten(base, 0.04f), a), Fade(base, a), false);
  dl->AddRect(mn, mx, Fade(LerpCol(t.Border, t.Accent, VMax(sel, hot * 0.35f)), a), rr, 0,
  sel > 0.5f ? 1.6f : 1.0f);
 
- ImVec2 imn(mn.x + 16.0f, mn.y + 16.0f), imx(imn.x + 30.0f, imn.y + 30.0f);
+ ImVec2 imn(mn.x + 16.0f, mn.y + 16.0f - 1.5f * hot), imx(imn.x + 30.0f, imn.y + 30.0f);
  dl->AddRectFilled(imn, imx, Fade(LerpCol(t.Element, t.Accent, sel * 0.55f), a), rr * 0.55f);
  dl->AddRect(imn, imx, Fade(LerpCol(t.Border, t.Accent, sel), a), rr * 0.55f);
             DrawGlyph(dl, kCards[i].icon, ImVec2(imn.x + 7.0f, imn.y + 7.0f), ImVec2(imx.x - 7.0f, imx.y - 7.0f),
@@ -1057,6 +1130,17 @@ std::string g_resumeNext;
         float press = Anim(ImGui::GetID(pid), held ? 1.0f : 0.0f, 26.0f);
         if (!enabled) a *= 0.4f;
 
+        // The primary action is the one thing on the page that should look
+        // lit. A slow breath in its halo does that without a moving label.
+        if (primary && enabled)
+        {
+            const float tm = t.Animations ? (float)ImGui::GetTime() : 0.0f;
+            const float breath = t.Animations ? 0.55f + 0.45f * sinf(tm * 1.15f) : 0.7f;
+            for (int k = 3; k >= 1; --k)
+                dl->AddRect(ImVec2(mn.x - k * 3.0f, mn.y - k * 3.0f), ImVec2(mx.x + k * 3.0f, mx.y + k * 3.0f),
+                            Fade(t.Accent, a * (0.022f + 0.045f * hot) * breath), t.Radius + k * 3.0f, 0, 1.0f);
+        }
+
         float sh = press * 1.5f;
         mn.x += sh; mn.y += sh; mx.x -= sh; mx.y -= sh;
 
@@ -1075,6 +1159,24 @@ std::string g_resumeNext;
     Fade(IM_COL32(255, 255, 255, 24), a), t.Radius);
  }
         dl->AddRect(mn, mx, Fade(border, a), t.Radius);
+
+        // A sheen crosses the filled button every few seconds, slower and
+        // fainter than the outline buttons': it is the page's anchor and
+        // should glint, not flash.
+        if (primary && enabled && t.Animations)
+        {
+            const float ph = fmodf((float)ImGui::GetTime() + 1.2f, 6.8f) / 1.05f;
+            if (ph < 1.0f)
+            {
+                const float shw = 80.0f;
+                const float sx = mn.x - shw + (mx.x - mn.x + shw * 2.0f) * EaseF(Ease::InOutCubic, ph);
+                ImU32 c0 = IM_COL32(255, 255, 255, 0), c1 = Fade(IM_COL32(255, 255, 255, 18), a);
+                dl->PushClipRect(mn, mx, true);
+                dl->AddRectFilledMultiColor(ImVec2(sx - shw, mn.y), ImVec2(sx, mx.y), c0, c1, c1, c0);
+                dl->AddRectFilledMultiColor(ImVec2(sx, mn.y), ImVec2(sx + shw, mx.y), c1, c0, c0, c1);
+                dl->PopClipRect();
+            }
+        }
 
         if (!primary && enabled && hot < 0.05f && t.Animations)
         {
@@ -2120,6 +2222,7 @@ std::string g_resumeNext;
     // 0..1: how far the transcript is scrolled away from the newest message.
     // Drives the jump-to-latest pill.
     float g_away = 0.0f;
+    float g_awayV = 0.0f;
 
     uint64_t RowFingerprint(const chat::Message& m)
     {
@@ -2530,7 +2633,7 @@ std::string g_resumeNext;
 
         {
             float away = ImGui::GetScrollMaxY() - ImGui::GetScrollY();
-            g_away = Approach(g_away, away > 80.0f ? 1.0f : 0.0f, 14.0f, dt);
+            g_away = Spring(g_away, g_awayV, away > 80.0f ? 1.0f : 0.0f, 14.0f, dt);
         }
         if (pillAway)
         {
@@ -3233,12 +3336,21 @@ std::string g_resumeNext;
         bool wasActive = ImGui::GetStateStorage()->GetBool(ImGui::GetID("##composeactive"));
         float focus = Anim(ImGui::GetID("##composefocus"), wasActive ? 1.0f : 0.0f, 14.0f);
 
+        // Focus spreads a little accent past the frame instead of only
+        // recolouring the hairline, so the composer is the thing your eye
+        // lands on when the caret is in it.
+        if (focus > 0.01f)
+            for (int k = 3; k >= 1; --k)
+                dl->AddRect(ImVec2(bmn.x - k * 2.5f, bmn.y - k * 2.5f), ImVec2(bmx.x + k * 2.5f, bmx.y + k * 2.5f),
+                            Fade(t.Accent, a * focus * 0.05f), t.Radius + k * 2.5f, 0, 1.0f);
+
         // The card floats over the transcript, so it casts: a few pixels of
         // shadow keep it from reading as a hole cut in the page.
         SoftShadow(dl, bmn, bmx, 12.0f, (int)(80.0f * a));
         // Frame first: the input draws its own text on top (a stock ImGui widget).
-        dl->AddRectFilled(bmn, bmx, Fade(t.Element, a));
-        dl->AddRect(bmn, bmx, Fade(LerpCol(Lighten(t.Border, 0.1f), t.Accent, focus * 0.8f), a));
+        draw::RectGradient(dl, bmn, bmx, Fade(Lighten(t.Element, 0.025f), a), Fade(t.Element, a), false);
+        dl->AddRect(bmn, bmx, Fade(LerpCol(Lighten(t.Border, 0.1f), t.Accent, focus * 0.8f), a), t.Radius, 0,
+                    focus > 0.5f ? 1.4f : 1.0f);
 
         // Attachment chips row along the top of the frame, if any are pending.
         // The input underneath is shifted down and shortened by chipRowH.
@@ -4354,14 +4466,14 @@ std::string g_resumeNext;
         // Switching sessions swaps the title with a short cross-fade: the
         // page changes under the text, so the text should not just blink.
         static std::string titleWas, titleOld;
-        static float titleSwap = 1.0f;
+        static float titleSwap = 1.0f, titleSwapV = 0.0f;
         if (title != titleWas)
         {
             titleOld = titleWas;
             titleWas = title;
             titleSwap = 0.0f;
         }
-        titleSwap = Approach(titleSwap, 1.0f, 13.0f, Dt());
+        titleSwap = Spring(titleSwap, titleSwapV, 1.0f, 13.0f, Dt());
         float tsw = EaseF(Ease::OutCubic, titleSwap);
         float lx = mn.x + kPad, maxW = rx - lx - 10.0f;
         if (maxW > 40.0f)
@@ -4801,6 +4913,19 @@ std::string g_resumeNext;
             char head[64];
             snprintf(head, sizeof(head), "%s is ready", AgentName());
             float hw = TextW(g_semi, 20.0f, head);
+            // Two slow arcs orbit the terminal while the chat waits: enough
+            // motion to say the page is alive, not enough to read as a spinner.
+            {
+                const float icx = floorf(x0 + mw * 0.5f), icy = my - 59.0f;
+                const float ot = t.Animations ? (float)ImGui::GetTime() : 0.0f;
+                for (int k = 0; k < 2; k++)
+                {
+                    const float rr = 34.0f + k * 12.0f;
+                    const float spin = ot * (k == 0 ? 0.55f : -0.35f) + k * 1.1f;
+                    dl->PathArcTo(ImVec2(icx, icy), rr, spin, spin + 1.7f, 24);
+                    dl->PathStroke(Fade(t.Accent, a * 0.22f), 0, 1.0f);
+                }
+            }
             DrawGlyph(dl, Glyph::Terminal, ImVec2(floorf(x0 + (mw - 30.0f) * 0.5f), my - 74.0f),
                       ImVec2(floorf(x0 + (mw + 30.0f) * 0.5f), my - 44.0f), Fade(t.Accent, a * 0.9f), 1.4f);
             Text(dl, g_semi, 20.0f, ImVec2(floorf(x0 + (mw - hw) * 0.5f), my - 24.0f), Fade(t.Text, a), head);
@@ -4869,9 +4994,9 @@ std::string g_resumeNext;
         const Theme& t = theme();
         ImGuiIO& io = ImGui::GetIO();
 
-        g_prompt = t.Animations ? Approach(g_prompt, g_promptOpen ? 1.0f : 0.0f, 9.0f, Dt())
+        g_prompt = t.Animations ? Spring(g_prompt, g_promptV, g_promptOpen ? 1.0f : 0.0f, 14.0f, Dt())
                                 : (g_promptOpen ? 1.0f : 0.0f);
-        if (!g_promptOpen && g_prompt < 0.003f) { g_prompt = 0.0f; return; }
+        if (!g_promptOpen && g_prompt < 0.003f) { g_prompt = 0.0f; g_promptV = 0.0f; return; }
 
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(io.DisplaySize);
@@ -5051,11 +5176,11 @@ void JbPicker()
 {
     const Theme& t = theme();
     ImGuiIO& io = ImGui::GetIO();
-    g_jbAnim = t.Animations ? Approach(g_jbAnim, g_jbOpen ? 1.0f : 0.0f, 9.0f, Dt())
+    g_jbAnim = t.Animations ? Spring(g_jbAnim, g_jbAnimV, g_jbOpen ? 1.0f : 0.0f, 14.0f, Dt())
     : (g_jbOpen ? 1.0f : 0.0f);
     // A row that was just made rises into place once, then stays put.
     if (g_jbLand > 0.0f) g_jbLand = VMax(0.0f, g_jbLand - Dt() / (t.Animations ? 0.45f : 0.01f));
-    if (!g_jbOpen && g_jbAnim < 0.003f) { g_jbAnim = 0.0f; return; }
+    if (!g_jbOpen && g_jbAnim < 0.003f) { g_jbAnim = 0.0f; g_jbAnimV = 0.0f; return; }
 
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(io.DisplaySize);
@@ -6070,25 +6195,27 @@ void ui::Draw()
     // Editor growth: quicker than the chat, since it is a tool not a place.
     {
         const float et = g_jbe.open ? 1.0f : 0.0f;
-        if (!theme().Animations) g_jbe.t = et;
-        else if (g_jbe.t < et) g_jbe.t = VMin(et, g_jbe.t + Dt() / 0.3f);
-        else if (g_jbe.t > et) g_jbe.t = VMax(et, g_jbe.t - Dt() / 0.25f);
+        if (!theme().Animations) { g_jbe.t = et; g_jbeV = 0.0f; }
+        else g_jbe.t = Spring(g_jbe.t, g_jbeV, et, 12.0f, Dt());
     }
 
     // OKJailbreak grows like the editor: same size, same reason.
     {
         const float et = g_ben.open ? 1.0f : 0.0f;
-        if (!theme().Animations) g_ben.t = et;
-        else if (g_ben.t < et) g_ben.t = VMin(et, g_ben.t + Dt() / 0.3f);
-        else if (g_ben.t > et) g_ben.t = VMax(et, g_ben.t - Dt() / 0.25f);
+        if (!theme().Animations) { g_ben.t = et; g_benV = 0.0f; }
+        else g_ben.t = Spring(g_ben.t, g_benV, et, 12.0f, Dt());
     }
     chat::OkJailbreakTick();
 
-    // Window growth: ~0.55s each way.
+    // Window growth: a spring rather than a ramp, so the resize starts from
+    // rest and settles instead of stopping dead on the last frame.
     float target = g_chatMode ? 1.0f : 0.0f;
-    if (!theme().Animations) g_expand = target;
-    else if (g_expand < target) g_expand = VMin(target, g_expand + Dt() / 0.55f);
-    else if (g_expand > target) g_expand = VMax(target, g_expand - Dt() / 0.45f);
+    if (!theme().Animations) { g_expand = target; g_expandV = 0.0f; }
+    else
+    {
+        g_expand = Spring(g_expand, g_expandV, target, 11.0f, Dt());
+        if (fabsf(g_expand - target) < 0.0015f && fabsf(g_expandV) < 0.02f) { g_expand = target; g_expandV = 0.0f; }
+    }
 
     const Theme& t = theme();
     ImGuiIO& io = ImGui::GetIO();
@@ -6141,6 +6268,8 @@ void ui::Draw()
  Fade(t.Content, 0.55f), Fade(t.Content, 0.55f));
  }
  }
+
+        AmbientAura(dl, o, W, H);
 
         // The editor replaces the launcher, so it must stay live while it is up.
         ImGui::BeginDisabled(g_promptOpen || g_jbOpen);

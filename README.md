@@ -188,8 +188,8 @@ backend/velo/       custom widget layer over imgui
 backend/imgui/      bundled dear imgui
 assets/fonts/       poppins (ofl)
 assets/logo.png     banner (readme header)
-assets/icon.png     star glyph (source for the exe icon)
-assets/icon.ico     multi-size app icon (256/128/64/48/32/16)
+assets/icon.png     the four-point mark on a violet-to-mint plate (source for the exe icon)
+assets/icon.ico     multi-size app icon (256/128/64/48/32/16, plus 24)
 assets/jb/          the jailbreak, three layers (embedded via res/abliterated.rc)
 res/                resource script and ids
 tools/              the smoke test, the stub agents and the packager

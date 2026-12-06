@@ -131,6 +131,10 @@ namespace velo
     float Clamp01(float v);
     float ClampF(float v, float lo, float hi);
     float Approach(float current, float target, float k, float dt);
+    // Critically damped spring. It carries velocity, so a value reversed
+    // mid-flight turns without a corner and settles without overshooting.
+    // omega is the response rate: 12-18 reads as quick UI motion.
+    float Spring(float current, float& velocity, float target, float omega, float dt);
     float EaseF(Ease kind, float t);
 
     // Per-widget animation state, stored in the current window's ImGuiStorage.

@@ -129,6 +129,18 @@ namespace velo
         return target + (current - target) * expf(-k * dt);
     }
 
+    float Spring(float current, float& velocity, float target, float omega, float dt)
+    {
+        if (omega <= 0.0f || dt <= 0.0f) return current;
+        // Closed form for a critically damped spring; stepping this per frame is
+        // stable at any dt, unlike integrating two states by hand.
+        const float d = current - target;
+        const float e = expf(-omega * dt);
+        const float temp = (velocity + omega * d) * dt;
+        velocity = (velocity - omega * temp) * e;
+        return target + (d + temp) * e;
+    }
+
     float EaseF(Ease kind, float t)
     {
         t = Clamp01(t);
@@ -158,9 +170,16 @@ namespace velo
             st->SetFloat(id, target);
             return target;
         }
-        cur = Approach(cur, target, speed, detail::g_state.dt);
-        if (fabsf(cur - target) < 0.0008f) cur = target;
+        // Velocity lives beside the value under a derived id, so a row that is
+        // hovered and left halfway decelerates from where it was going instead
+        // of reversing direction on the spot. The old rate was exponential;
+        // 0.72 of it is the spring that settles in about the same time.
+        const ImGuiID vid = id ^ 0x9E3779B9u;
+        float vel = st->GetFloat(vid, 0.0f);
+        cur = Spring(cur, vel, target, speed * 0.72f, detail::g_state.dt);
+        if (fabsf(cur - target) < 0.0008f && fabsf(vel) < 0.01f) { cur = target; vel = 0.0f; }
         st->SetFloat(id, cur);
+        st->SetFloat(vid, vel);
         return cur;
     }
 
