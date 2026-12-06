@@ -13,7 +13,7 @@
 
 namespace ui
 {
-    enum Tool { Tool_OpenCode = 0, Tool_Claude = 1, Tool_Omp = 2 };
+    enum Tool { Tool_OpenCode = 0, Tool_Claude = 1 };
 
     // Platform callbacks the host fills in.
     struct Host
@@ -74,7 +74,7 @@ namespace ui
         // The jailbreak choice: the working folder first, then the tool, then
         // this default. "none" is a real choice at any level.
         char jbDefault[64] = "";
-        char jbTool[3][64] = {};
+        char jbTool[2][64] = {};
         std::vector<std::pair<std::string, std::string>> jbAt;   // folder -> name
 
         int  chatW = 0, chatH = 0;    // the chat's size, once the user has resized it

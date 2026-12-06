@@ -106,7 +106,7 @@ foreach ($s in @(
 Ok "stubs compiled: $built"
 
 # One backend per pass. tool is the launcher's card index: 0 opencode
-# (ACP), 1 claude (stream-json), 2 oh-my-pi (ACP, same driver).
+# (ACP), 1 claude (stream-json).
 function RunPass($tool, $label, $prompt)
 {
   $data = Join-Path $Out ("data-" + $label)

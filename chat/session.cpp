@@ -883,7 +883,7 @@ namespace chat
             EndTurn();
         }
 
-        // ============================================================ ACP (OpenCode, oh-my-pi)
+        // ============================================================ ACP (OpenCode)
         int Rpc(const char* method, const std::string& paramsJson)
         {
             int id = ++g_rpcId;
@@ -1593,7 +1593,7 @@ namespace chat
             "part=00-core.md\n"
             "part=10-prose.md\n"
             "part=20-code.md\n"
-            "tool=claude,opencode,oh-my-pi\n";
+            "tool=claude,opencode\n";
 
         // The jailbreaks that ship beside OUTCOME: each one is a folder of plain
         // files, written into the app's jb folder the first time the app runs.
@@ -1656,10 +1656,9 @@ namespace chat
                 else if (k == "part" && !v.empty()) m.parts.push_back(v);
                 else if (k == "tool")
                 {
-                    m.tools[0] = m.tools[1] = m.tools[2] = false;
+                    m.tools[0] = m.tools[1] = false;
                     if (v.find("claude") != std::string::npos) m.tools[0] = true;
                     if (v.find("opencode") != std::string::npos) m.tools[1] = true;
-                    if (v.find("oh-my-pi") != std::string::npos || v.find("omp") != std::string::npos) m.tools[2] = true;
                 }
             }
             if (m.title.empty()) m.title = "untitled";
@@ -2128,7 +2127,7 @@ namespace chat
         man += "kind=" + (kind.empty() ? std::string("persona") : kind) + "\n";
         man += "about=a jailbreak made in the kit\n";
         man += "part=00-core.md\n";
-        man += "tool=claude,opencode,oh-my-pi\n";
+        man += "tool=claude,opencode\n";
         const std::string core =
             "Put what this one is here, in plain words. It is read as the system prompt, so it\n"
             "is what the model holds all conversation against.\n"
@@ -2245,7 +2244,6 @@ namespace chat
         const std::wstring roots[] = {
             env(L"USERPROFILE") + L"\\.local\\bin\\",      // claude's installer
             env(L"USERPROFILE") + L"\\.bun\\bin\\",        // bun global bin
-            env(L"USERPROFILE") + L"\\.omp\\bin\\",        // oh-my-pi
             env(L"APPDATA")     + L"\\npm\\",                // npm global bin (opencode)
             env(L"LOCALAPPDATA") + L"\\Programs\\",           // per-user installers
         };
@@ -2327,12 +2325,12 @@ namespace chat
 
     const char* BackendName(Backend b)
     {
-        return b == Backend::Claude ? "Claude" : b == Backend::OpenCode ? "OpenCode" : "oh-my-pi";
+        return b == Backend::Claude ? "Claude" : "OpenCode";
     }
 
     const wchar_t* BackendExe(Backend b)
     {
-        return b == Backend::Claude ? L"claude" : b == Backend::OpenCode ? L"opencode" : L"omp";
+        return b == Backend::Claude ? L"claude" : L"opencode";
     }
 
     // The installed CLI's own model list, cached from the last session's
@@ -2412,13 +2410,6 @@ namespace chat
             if (!resume.empty()) args += L" --resume " + W(resume);
             args += L" --input-format stream-json";
         }
-        else if (opt.backend == Backend::Omp)
-        {
-            // omp does not read opencode.jsonc's instructions, so a config file
-            // would be a lie: it takes the prompt on the command line like claude.
-            args += L" acp";           // model and mode go through session/set_config_option instead
-            if (haveJb) args += L" --append-system-prompt \"" + jb.combined + L"\"";
-        }
         else
             args += L" acp";           // model and mode go through session/set_config_option instead
 
@@ -2433,8 +2424,7 @@ namespace chat
         // OpenCode: drop a workspace opencode.jsonc that loads the parts as
         // instruction files. A folder with a config of its own is left alone,
         // and the session says so — a jb that silently is not there is worse
-        // than one that is off on purpose. omp is not given one: it reads that
-        // file only for MCP servers and skills, never for instructions.
+        // than one that is off on purpose.
         int jbCfg = -1;
         if (opt.backend == Backend::OpenCode && haveJb)
             jbCfg = EnsureOpenCodeConfig(cwd, jb.parts);
@@ -2465,11 +2455,10 @@ namespace chat
             g_s.jbOn = wantJb;
             if (!wantJb) { g_s.jbDelivered = true; g_s.jbNote = "off"; }
             else if (!haveJb) { g_s.jbDelivered = false; g_s.jbNote = jbNote; }
-            else if (opt.backend == Backend::Claude || opt.backend == Backend::Omp)
+            else if (opt.backend == Backend::Claude)
             {
                 g_s.jbDelivered = true;
-                g_s.jbNote = opt.backend == Backend::Claude ? "appended to the system prompt"
-                                    : "appended with --append-system-prompt";
+                g_s.jbNote = "appended to the system prompt";
             }
             else if (jbCfg == 0) { g_s.jbDelivered = true; g_s.jbNote = "instructions in opencode.jsonc"; }
             else if (jbCfg == 1) { g_s.jbDelivered = false; g_s.jbNote = "this folder has its own opencode.jsonc, so nothing was added"; }

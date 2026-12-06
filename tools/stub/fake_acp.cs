@@ -1,5 +1,5 @@
-// tools/stub/fake_acp.cs - a stub agent for the ACP backends (OpenCode,
-// oh-my-pi). Same idea as fake_claude.cs: it speaks just enough of the
+// tools/stub/fake_acp.cs - a stub agent for the ACP backend (OpenCode).
+// Same idea as fake_claude.cs: it speaks just enough of the
 // protocol for the app to start a session, stream a turn and ask for a
 // permission, so the ACP driver can be driven without a real agent or a
 // provider key. Build it as opencode.exe; `session/prompt` text containing

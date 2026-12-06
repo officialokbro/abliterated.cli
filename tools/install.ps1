@@ -44,7 +44,7 @@ if (-not $SkipShortcuts) {
     $s.TargetPath = $exe
     $s.WorkingDirectory = $InstallDir
     $s.IconLocation = $exe + ',0'
-    $s.Description = 'OKJailbreak - a clean launcher for claude / opencode / oh-my-pi'
+    $s.Description = 'OKJailbreak - a clean launcher for claude / opencode'
     $s.Save()
     Write-Host ("ok " + $lnk)
   }

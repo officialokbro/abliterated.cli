@@ -54,7 +54,7 @@ namespace
     // ---- links shown in the launch prompt — point these at your own
     const char* kRepoUrl    = "https://github.com/braindeadpaster/abliterated.cli";
     const char* kProfileUrl = "https://github.com/braindeadpaster";
-    const char* kVersion    = "v2.1";
+    const char* kVersion    = "v2.2";
 
     // OpenCode's models come from `opencode models`, run on a worker thread the
     // first time the UI draws. The fetch state is heap-held and shared with the
@@ -79,7 +79,7 @@ namespace
     }
 
     // Is each tool's binary installed? Checked once, on the first frame.
-    bool g_installed[3] = { true, true, true };
+    bool g_installed[2] = { true, true };
 
     ui::Host     g_host;
     ui::Settings g_set;
@@ -149,7 +149,7 @@ namespace
         bool  open = false;
         float t = 0.0f;
         std::vector<bool> ticked;      // parallel to Jailbreaks()
- bool toolOn[3] = { false, false, false }; // ui::Tool order: the tools a run covers
+ bool toolOn[2] = { false, false }; // ui::Tool order: the tools a run covers
         char  probe[512] = "Say exactly BENCH-OK and nothing else.";
         int   sel = -1;                // the run whose reply is open below the table
         std::string note;
@@ -660,14 +660,14 @@ std::string g_resumeNext;
 
     chat::Backend ToolBackend(int tool)
     {
-        return tool == ui::Tool_Claude ? chat::Backend::Claude : tool == ui::Tool_Omp ? chat::Backend::Omp : chat::Backend::OpenCode;
+        return tool == ui::Tool_Claude ? chat::Backend::Claude : chat::Backend::OpenCode;
     }
     bool IsClaude() { return chat::Get().backend == chat::Backend::Claude; }
     const char* AgentName() { return chat::BackendName(chat::Get().backend); }
     const char* AgentCrumb()
     {
         chat::Backend b = chat::Get().backend;
-        return b == chat::Backend::Claude ? "claude" : b == chat::Backend::OpenCode ? "opencode" : "oh-my-pi";
+        return b == chat::Backend::Claude ? "claude" : "opencode";
     }
 
     std::string Narrow(const std::wstring& w)
@@ -701,7 +701,7 @@ std::string g_resumeNext;
         if (g_set.folder[0])
             for (const auto& kv : g_set.jbAt)
                 if (_stricmp(kv.first.c_str(), g_set.folder) == 0) return kv.second;
-        if (tool >= 0 && tool < 3 && g_set.jbTool[tool][0]) return g_set.jbTool[tool];
+        if (tool >= 0 && tool < 2 && g_set.jbTool[tool][0]) return g_set.jbTool[tool];
         if (g_set.jbDefault[0]) return g_set.jbDefault;
         return "outcome";
     }
@@ -718,7 +718,7 @@ std::string g_resumeNext;
             if (g_set.jbAt.size() > 32) g_set.jbAt.erase(g_set.jbAt.begin());
             return;
         }
-        if (tool >= 0 && tool < 3) snprintf(g_set.jbTool[tool], sizeof(g_set.jbTool[tool]), "%s", name.c_str());
+        if (tool >= 0 && tool < 2) snprintf(g_set.jbTool[tool], sizeof(g_set.jbTool[tool]), "%s", name.c_str());
     }
 
     // Starts the chat for the launcher's tool, or restarts the open chat's tool
@@ -957,10 +957,9 @@ std::string g_resumeNext;
 
     // ================================================================ cards
     struct CardInfo { const char* name; const char* desc; Glyph icon; };
-    const CardInfo kCards[3] = {
+    const CardInfo kCards[2] = {
         { "OpenCode",   "open-source agent", Glyph::Code     },
         { "Claude CLI", "Anthropic's agent", Glyph::Terminal },
-        { "oh-my-pi",   "fast pi harness",   Glyph::Zap      },
     };
 
     float ToolCards(ImDrawList* dl, ImVec2 o, float W, float y)
@@ -970,9 +969,9 @@ std::string g_resumeNext;
         y += 18.0f;
 
         const float gap = 12.0f;
-        float cw = (W - kPad * 2.0f - gap * 2.0f) / 3.0f;
+        float cw = (W - kPad * 2.0f - gap) / 2.0f;
 
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 2; i++)
         {
             float a = Enter(140.0f + i * 70.0f);
             ImVec2 mn(o.x + kPad + i * (cw + gap), y + (1.0f - a) * 12.0f);
@@ -1403,22 +1402,6 @@ std::string g_resumeNext;
             int perm = VMax(0, VMin(g_set.claudePerm, 2));
             if (Dropdown("##claudeperm", &perm, kClaudePermNames, 3)) g_set.claudePerm = perm;
             ImGui::EndChild();
-            EndPage();
-        }
-        if (BeginPage("p_omp", ui::Tool_Omp, g_set.tool, OptionsPage()))
-        {
-            PageCaps("WORKING FOLDER");
-            FolderRow(cw);
-            ImGui::Dummy(ImVec2(1.0f, 4.0f));
-            ImVec2 p = ImGui::GetCursorScreenPos();
-            ImDrawList* pdl = ImGui::GetWindowDrawList();
-            if (g_installed[ui::Tool_Omp])
-                Text(pdl, g_mono, 12.0f, ImVec2(p.x, p.y + 8.0f), Fade(t.TextInactive, PageFade()),
-                     "model and mode are picked inside the chat");
-            else
-                Text(pdl, g_mono, 12.0f, ImVec2(p.x, p.y + 8.0f), Fade(t.Risky, PageFade()),
-                     "not installed:  bun install -g @oh-my-pi/pi-coding-agent");
-            ImGui::Dummy(ImVec2(cw, 30.0f));
             EndPage();
         }
         ImGui::EndChild();
@@ -5745,7 +5728,7 @@ void JbPicker()
         g_ben.sel = -1;
  // Start on the launcher's own tool; ticking another is how one prompt gets
  // compared across agents.
- for (int i = 0; i < 3; i++) g_ben.toolOn[i] = (i == g_set.tool);
+ for (int i = 0; i < 2; i++) g_ben.toolOn[i] = (i == g_set.tool);
  g_ben.open = true;
         g_ben.note = "pick the jailbreaks to run, then run";
         g_ben.noteBad = false;
@@ -5804,7 +5787,7 @@ void JbPicker()
         Caps(dl, ImVec2(o.x + left, ty), "RUN ON", a);
         {
          float tx = o.x + left + 68.0f;
-         for (int i = 0; i < 3; i++)
+         for (int i = 0; i < 2; i++)
          {
           ImVec2 r0(tx, ty + 7.0f);
           ImGui::PushID(7000 + i);
@@ -5967,7 +5950,7 @@ snprintf(secs, sizeof(secs), "%.1f", r.secs);
                 else
                 {
                     std::vector<int> tools;
-                    for (int i = 0; i < 3; i++)
+                    for (int i = 0; i < 2; i++)
                         if (g_ben.toolOn[i]) tools.push_back((int)ToolBackend(i));
                     std::string err;
                     bs.tool = (int)opt.backend; // the label, not the app's tool index
@@ -6047,7 +6030,7 @@ void ui::Draw()
     if (g_boot < 0.0)
     {
         g_boot = ImGui::GetTime();
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 2; i++)
         {
             std::wstring exe;
             g_installed[i] = chat::FindExe(chat::BackendExe(ToolBackend(i)), exe);
@@ -6057,7 +6040,7 @@ void ui::Draw()
         bool oldDefault = (g_set.chatW == 960 && g_set.chatH == 680);
         if (g_set.chatW > 0 && g_set.chatH > 0 && !oldDefault) ui::SetChatSize((float)g_set.chatW, (float)g_set.chatH);
     }
-    if (g_set.tool < 0 || g_set.tool > 2) g_set.tool = 0;
+    if (g_set.tool < 0 || g_set.tool > 1) g_set.tool = 0;
     if (g_set.claudeModel < 0 || g_set.claudeModel >= (int)chat::ClaudeModels().size()) g_set.claudeModel = 0;
 
     chat::Pump();

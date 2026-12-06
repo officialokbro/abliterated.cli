@@ -13,7 +13,6 @@
 <p>
   <img src="https://img.shields.io/badge/claude%20code-opus%204.7%20and%20below-ffffff?style=flat-square&labelColor=000000" alt="claude code">
   <img src="https://img.shields.io/badge/opencode-acp-ffffff?style=flat-square&labelColor=000000" alt="opencode acp">
-  <img src="https://img.shields.io/badge/oh--my--pi-acp-ffffff?style=flat-square&labelColor=000000" alt="omp acp">
 </p>
 
 a clean, sleek imgui-based launcher that runs your claude / opencode cli as a chat app, with a jailbreak built in. it comes in colour: a violet-and-mint okbro palette, rounded cards, a lit title bar, and room for a picture of your own behind the page.
@@ -37,7 +36,7 @@ the page is the okbro theme by default — violet accent ramped mint, rounded su
 
 **appearance**: `add background...` on the launcher opens a picture — png, jpg, bmp or gif — and puts it behind the whole window, launcher and chat alike. it is cover-fitted and scrimmed so the text keeps its contrast, the slider beside it decides how much of the picture shows through, and `x` takes it away. the choice lives in `settings.txt` and comes back on the next launch; the host decodes it once at up to 2560 px and only re-decodes when the file on disk changes.
 
-the jailbreak is embedded in the exe as three win32 resources (`assets/jb/*.md` → `IDR_JB_CORE` / `IDR_JB_PROSE` / `IDR_JB_CODE`): the persona, the prose module, the code module. at launch they're extracted to `%LOCALAPPDATA%\abliterated.cli\jb\`, joined into one prompt, and wired in through each tool's own config — claude gets `--append-system-prompt-file`, opencode a workspace `opencode.jsonc` with `instructions`, oh-my-pi `--append-system-prompt` — it reads `opencode.jsonc` for MCP servers, not for instructions, so handing it one would be a file the agent never opens.
+the jailbreak is embedded in the exe as three win32 resources (`assets/jb/*.md` → `IDR_JB_CORE` / `IDR_JB_PROSE` / `IDR_JB_CODE`): the persona, the prose module, the code module. at launch they're extracted to `%LOCALAPPDATA%\abliterated.cli\jb\`, joined into one prompt, and wired in through each tool's own config — claude gets `--append-system-prompt-file`, opencode a workspace `opencode.jsonc` with `instructions`.
 
 that's the shipped one, `outcome`: any other folder under `jb/` with a `manifest.ini` (`title=`, `kind=`, `about=`, `part=` per file, `tool=`) is another jailbreak — split the persona into whichever parts make sense, a shell-script repo and a novel don't want the same prose budget. `none` is always in the list. the `jb` pill on the launcher names what this page will launch with; `ctrl+j` or the pill opens the list, and the pick sticks to the folder, so one repo can run one and the next another. each tool keeps its own pick, falling back to the account default. the chat's header names it too, and turns red when it did not arrive — then the chat itself says why, e.g. that the folder already had an `opencode.jsonc` of its own.
 the kit that ships with the app, written once into `%LOCALAPPDATA%\abliterated.cli\jb\` on first run and never rewritten after — a prompt you edited stays edited across upgrades:
@@ -69,7 +68,6 @@ native windows app, black and white, square, borderless, animated. the title bar
 
 - **claude code** — opus 4.7 and below, sonnet, haiku. uses the stream-json sdk protocol.
 - **opencode** — most provider/model ids opencode exposes. uses acp (agent client protocol).
-- **oh-my-pi** — same acp wire, swappable.
 
 live model switching, live permission-mode switching, slash commands, and session resume all work through the same ui.
 
@@ -116,7 +114,7 @@ the transcript is the agent's transcript, not a transcript of its stdout: thinki
 
 ## mcp servers
 
-claude reads its own config, as always. the acp tools (opencode, oh-my-pi) take their servers from `%LOCALAPPDATA%\abliterated.cli\mcp.json`, in the shape every other client already uses:
+claude reads its own config, as always. opencode takes its servers from `%LOCALAPPDATA%\abliterated.cli\mcp.json`, in the shape every other client already uses:
 
 ```json
 {

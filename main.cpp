@@ -325,7 +325,6 @@ static void LoadSettings()
         else if (strncmp(line, "jbDefault=", 10) == 0) snprintf(s.jbDefault, sizeof(s.jbDefault), "%s", line + 10);
         else if (strncmp(line, "jbTool0=", 8) == 0) snprintf(s.jbTool[0], sizeof(s.jbTool[0]), "%s", line + 8);
         else if (strncmp(line, "jbTool1=", 8) == 0) snprintf(s.jbTool[1], sizeof(s.jbTool[1]), "%s", line + 8);
-        else if (strncmp(line, "jbTool2=", 8) == 0) snprintf(s.jbTool[2], sizeof(s.jbTool[2]), "%s", line + 8);
         else if (strncmp(line, "jbAt:", 5) == 0)
         {
             // jbAt:<folder>=<name>; a jb name never contains '='.
@@ -373,7 +372,7 @@ static std::string SettingsText()
  if (s.bgPath[0]) { out += "bgPath="; out += s.bgPath; out += '\n'; }
  { char b[24]; snprintf(b, sizeof(b), "bgDim=%d\n", s.bgDim); out += b; }
     if (s.jbDefault[0]) { out += "jbDefault="; out += s.jbDefault; out += '\n'; }
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 2; i++)
         if (s.jbTool[i][0])
         {
             out += "jbTool";

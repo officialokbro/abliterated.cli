@@ -12,13 +12,13 @@
 //             --dangerously-skip-permissions; the CLI cannot leave bypass
 //             afterwards, which is why that one is settled at launch.
 //
-//   ACP       `opencode acp` / `omp acp` — Agent Client Protocol: JSON-RPC 2.0,
+//   ACP       `opencode acp` — Agent Client Protocol: JSON-RPC 2.0,
 //             one object per line on stdio. initialize -> session/new (or
 //             session/load to resume, which replays the history as updates) ->
 //             session/prompt, with session/update notifications and
 //             session/request_permission. Model and mode go through
 //             session/set_config_option; session/list gives past sessions.
-//             Checked against OpenCode 2.0.32. oh-my-pi speaks the same protocol.
+//             Checked against OpenCode 2.0.32.
 //
 // Threading: reader threads only queue raw lines. Parsing and every change to
 // State happen on the UI thread in Pump(), so the UI reads State without locks.
@@ -29,7 +29,7 @@
 
 namespace chat
 {
-    enum class Backend { Claude, OpenCode, Omp };
+    enum class Backend { Claude, OpenCode };
     enum class Perm { None, Pending, Allowed, Denied };
 
     // One choice on a permission request. `kind` is ACP's: allow_once,
@@ -117,7 +117,7 @@ namespace chat
         int parts = 0;         // files it names
         std::vector<std::string> files;  // their names, in prompt order
         bool ok = false;       // every one of them is readable
-        bool tools[3] = { true, true, true };  // claude, opencode, oh-my-pi
+        bool tools[2] = { true, true };  // claude, opencode
     };
 
     struct State
@@ -167,8 +167,8 @@ namespace chat
 
     State& Get();
 
-    const char* BackendName(Backend b);    // "Claude", "OpenCode", "oh-my-pi"
-    const wchar_t* BackendExe(Backend b);  // claude, opencode, omp
+    const char* BackendName(Backend b);    // "Claude", "OpenCode"
+    const wchar_t* BackendExe(Backend b);  // claude, opencode
 
     // The folder the app writes to: %APPDATA%\abliterated.cli for settings and
     // titles (local = false) and %LOCALAPPDATA%\abliterated.cli for the
